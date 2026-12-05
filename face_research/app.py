@@ -323,6 +323,7 @@ def create_app(engine, store, token, policy=None):
                 store.delete(participant)
             except KeyError as error:
                 raise HTTPException(404, 'Participant not found') from error
+            session.report_warning = ''
             session.note('deletion', 'Participant and active evidence deleted', participant)
             session.clear()
         return {'deleted': participant}
@@ -377,7 +378,8 @@ def create_app(engine, store, token, policy=None):
         try:
             for value in (date_from, date_to):
                 if value:
-                    date.fromisoformat(value)
+                    if date.fromisoformat(value).isoformat() != value:
+                        raise ValueError()
             if date_from and date_to and date_from > date_to:
                 raise ValueError()
         except ValueError as error:

@@ -132,6 +132,7 @@ def test_filter_selection_and_formula_like_notes(tmp_path):
     assert client.get('/api/reports?status=invalid').status_code == 422
     assert client.get('/api/reports?date_from=2026-12-10&date_to=2026-01-01').status_code == 422
     assert client.get('/api/reports?date_from=not-a-date').status_code == 422
+    assert client.get('/api/reports?date_from=20261205').status_code == 422
     assert client.post('/api/reports/export', json={'ids': []}).status_code == 422
 
 
@@ -146,6 +147,8 @@ def test_capacity_failure_keeps_live_review_working(tmp_path, monkeypatch):
     assert client.post('/api/reports/save-pending').status_code == 409
     assert client.post(f'/api/review/{second}', json={'action': 'reject'}).status_code == 200
     assert client.get(f'/api/reports/{first}').status_code == 200
+    client.delete('/api/participants/P001')
+    assert not client.get('/api/status').json()['reports']['warning']
 
 
 def test_report_api_requires_auth_and_valid_settings(tmp_path):
