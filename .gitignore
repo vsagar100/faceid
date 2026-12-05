@@ -14,3 +14,7 @@ dist/
 *.enc.jsonl
 *.zip
 
+node_modules/
+.e2e-fixtures/
+playwright-report/
+test-results/

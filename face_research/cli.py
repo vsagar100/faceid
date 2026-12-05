@@ -2,6 +2,8 @@ import argparse
 import json
 import platform
 import secrets
+import threading
+import webbrowser
 from importlib.metadata import version
 from pathlib import Path
 import cv2
@@ -15,6 +17,7 @@ def main():
     parser.add_argument("--models", default="models", help="Model directory")
     parser.add_argument("--data", default="data", help="Encrypted local data directory")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--open", action="store_true", help="Open the private workspace in your browser")
     args = parser.parse_args()
     if args.command == "models":
         download(args.models); print("Downloaded and verified YuNet and SFace."); return
@@ -38,7 +41,12 @@ def main():
         parser.error("Choose a port between 1024 and 65535")
     from .app import create_app
     token = secrets.token_urlsafe(32)
-    print(f"\nOpen this private local URL:\nhttp://127.0.0.1:{args.port}/#token={token}\n", flush=True)
+    url = f"http://127.0.0.1:{args.port}/#token={token}"
+    print(f"\nOpen this private local URL:\n{url}\n", flush=True)
+    if args.open:
+        timer = threading.Timer(1.5, webbrowser.open, args=(url,))
+        timer.daemon = True
+        timer.start()
     uvicorn.run(create_app(engine, store, token), host="127.0.0.1", port=args.port, access_log=False)
 
 

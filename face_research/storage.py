@@ -64,7 +64,7 @@ class Store:
         finally:
             Path(name).unlink(missing_ok=True)
 
-    def enroll(self, participant, embedding, consent):
+    def enroll(self, participant, embedding, consent, reference=None, source="camera"):
         if not re.fullmatch(r"P[0-9]{3,8}", participant) or consent is not True:
             raise ValueError("Use a research ID such as P001 and record participant consent")
         if participant in self.records:
@@ -73,13 +73,19 @@ class Store:
         if vector.size != 128:
             raise ValueError("Invalid template dimension")
         self.records[participant] = {"embedding": vector.tolist(), "consent_recorded": True,
-                                     "enrolled_at": utcnow()}
+                                     "enrolled_at": utcnow(), "reference": reference, "source": source}
         try:
             self.save()
         except Exception:
             del self.records[participant]
             raise
         self.audit({"type": "enrollment", "participant": participant})
+
+    def participants(self):
+        """Authorized UI projection; never expose embeddings through the API."""
+        return [{"id": key, "enrolled_at": value["enrolled_at"],
+                 "reference": value.get("reference"), "source": value.get("source", "camera")}
+                for key, value in sorted(self.records.items())]
 
     def delete(self, participant):
         if participant not in self.records:

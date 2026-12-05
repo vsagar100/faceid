@@ -1,107 +1,124 @@
-# PhD AI Face Recognition — Laptop Baseline v0.1
+# FaceID Research Studio
 
-This is the first implementation milestone for **AI-Enabled Face Recognition Under Real-Life Conditions for Crime Control**. It implements a local, consent-based engineering baseline for the approved project. The research contribution and full PhD evaluation remain to be implemented and measured.
+A complete local face-recognition research application: a responsive frontend, FastAPI backend, real YuNet/SFace inference, encrypted participant gallery and human review workflow. Version **0.2.0** is the laptop-first demonstrative baseline for the PhD project.
 
-## What runs now
+## Start the whole application
 
-- Browser access to the laptop's integrated webcam; no separate camera or NVIDIA GPU required for this baseline.
-- YuNet detection and five-landmark SFace alignment/128-dimensional embeddings through OpenCV CPU inference.
-- Short-lived geometric tracks with an appearance consistency guard, a bounded 12-observation buffer and uniform pooling.
-- Exact cosine gallery search with candidate, unknown, ambiguous, empty-gallery and insufficient-evidence states.
-- Participant enrollment with research IDs and an explicit consent acknowledgement, encrypted templates and deletion.
-- Human confirmation, rejection or uncertainty, with encrypted audit records. A machine nomination alone does not create a demonstrative alert.
-- Processing latency display and an offline passage-level evaluation utility with participant-clustered intervals.
-
-Model weights are downloaded separately, about 39 MB in total. The `models` command downloads them from a pinned official OpenCV repository revision and verifies file sizes and SHA-256 digests. Python dependency installation and the initial model download require internet access. Camera analysis runs locally.
-
-## Start on Windows (PowerShell)
-
-Install Git and 64-bit Python 3.12, then open PowerShell. These commands clone the `dev` branch and avoid requiring PowerShell script activation:
+Install **64-bit Python 3.12** and Git, then run:
 
 ```powershell
 git clone --branch dev --single-branch https://github.com/vsagar100/faceid.git
 cd faceid
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-tested.txt
-.\.venv\Scripts\python.exe -m pip install -e . --no-deps
-.\.venv\Scripts\python.exe -m face_research.cli models
-.\.venv\Scripts\python.exe -m face_research.cli doctor
-.\.venv\Scripts\python.exe -m face_research.cli serve
+py -3.12 run.py
 ```
 
-Open the **complete private URL printed in the terminal**, including its `#token=...` fragment, in Chrome or Edge. Start the camera and allow the browser's camera permission. If a page reload loses the connection key, reopen that complete terminal URL. Keep the terminal running; Ctrl+C stops the server.
+On Linux/macOS, use `python3.12 run.py`. On Windows you can also double-click `start.bat` after cloning.
 
-## Start on Linux
+The launcher creates `.venv`, installs the pinned dependencies on first run, downloads and verifies the two model files (about 39 MB total), starts the backend and opens the connected frontend. Internet access is needed for initial installation/model download. Keep the terminal open while using the application; Ctrl+C stops the engine.
 
-```bash
-git clone --branch dev --single-branch https://github.com/vsagar100/faceid.git
-cd faceid
-python3.12 -m venv .venv
-.venv/bin/python -m pip install -r requirements-tested.txt
-.venv/bin/python -m pip install -e . --no-deps
-.venv/bin/python -m face_research.cli models
-.venv/bin/python -m face_research.cli doctor
-.venv/bin/python -m face_research.cli serve
-```
+**No frontend build is needed to run the app.** HTML, CSS and JavaScript are bundled with the Python package and served by the same local FastAPI process. Node is used only for optional browser tests.
 
-For a different local port, append `--port 8766`. If a system lacks OpenCV's shared libraries, install its distribution's OpenGL/GLib runtime packages. Windows N editions may require Microsoft's Media Feature Pack for browser camera access. Windows and physical webcam compatibility need verification on the target laptop; the automated checks here ran on Linux Python 3.12.
-
-## First controlled demonstration
-
-1. Record the participant's actual research consent outside the app. The checkbox acknowledges that record; it is not a complete consent-management system.
-2. Start the camera, keep one participant in frame and use good lighting with a clearly visible face.
-3. Wait for at least three usable observations. Enter a research ID such as `P001`, acknowledge consent and click **Enroll current participant**.
-4. Stop and restart the camera for a separate capture. A matching track can enter the review queue. Confirm, reject or choose **Unsure** using independently known participant identity.
-5. Test a consenting non-enrolled participant. Weak usable matches remain unknown; poor frames remain insufficient evidence. Neither creates an alert.
-6. Delete an enrolled participant using the gallery button. Active buffers and pending reviews are cleared along with the stored template.
-
-This demonstration establishes functionality, not accuracy. Same-session self-matching is unsuitable as a research result. The UI presents a probe crop and research ID; a full reviewer study also needs authorized enrollment reference images, multiple supporting frames and independently established ground truth. Those reviewer-study features are a later milestone.
-
-## Important settings and limitations
-
-The default cosine threshold **0.45**, identity gap **0.06**, minimum **3** usable observations, quality gates and tracking thresholds are **provisional engineering settings**. They have not been calibrated to a project FPIR. A similarity score is not a probability. A one-person gallery has no distinct second candidate; no ambiguity margin can be measured in that case.
-
-The UI samples a frame approximately 250 ms after the previous response, at up to 640×480. This is a single-camera, single-operator baseline. Browser sampling, model processing, video capture FPS and completed track decisions are different quantities. Displayed p95 is over the last 120 backend processing measurements; it excludes browser capture/encoding and network time.
-
-Tracks expire after a two-second observation gap. The appearance guard prevents some abrupt mismatches but does not establish robust crowd tracking. Short tracks can generate separate nominations for the same passage. Current low-quality frames cannot reuse earlier embeddings to create a new nomination. Review crops are bounded to 32 items and expire after 120 seconds, with background cleanup within approximately five more seconds. Stop clears them immediately after any in-flight request completes.
-
-The prototype binds to `127.0.0.1`, uses a random per-run API key, rejects cross-origin API requests and requires no cloud account. Do not expose it through a public tunnel or change the bind address for multi-user use. Authentication, role management, retention policies, secure transport and deployment hardening for such use are separate work.
-
-## Stored data
-
-The first run creates `data/` with `gallery.enc`, `audit.enc.jsonl` and a local encryption key. No camera video or raw frames are written by the app. Pending probe crops and decrypted vectors exist temporarily in process memory and the authorized browser.
-
-Fernet provides authenticated encryption at rest. With the default local key beside the encrypted files, protection depends on the user's OS account and disk access controls; it does not protect against someone who obtains the whole folder or compromised process memory. POSIX file permissions are applied where supported. A key can instead be supplied through `FACE_RESEARCH_KEY` as a valid Fernet key. Set it consistently **before the first run** and keep it outside the data directory. Losing the original key makes stored records unreadable. No key rotation is implemented yet.
-
-Deletion removes the active participant template and transient evidence. The encrypted audit retains pseudonymous enrollment/deletion/review events. There is no automatic audit retention or backup deletion policy in this milestone. Do not publish `data/`, keys, face crops or decrypted audit exports. Ordinary cosine search decrypts authorized templates in RAM; it does not operate on ciphertext. Encryption is distinct from federated learning and differential privacy.
-
-Inspect audit records locally, when authorized:
+If the browser does not open, use the complete private URL printed in the terminal, including `#token=...`. The access key is retained only in the current browser tab. A server restart creates a new key. If Python is installed under a different command, use that command to invoke `run.py`.
 
 ```powershell
-.\.venv\Scripts\python.exe -m face_research.cli audit
+# Optional: choose a different port or suppress browser opening
+py -3.12 run.py --port 8767 --no-browser
 ```
 
-## Validation and evaluation
+## What the interface includes
+
+| Area | Behavior |
+| --- | --- |
+| Workspace | Live camera or image testing, device selection, mirror preview, face overlays and measured session metrics |
+| Capture assistant | Contextual guidance on lighting, face detail, usable observations and readiness to enroll |
+| Enrollment | Research-ID validation, duplicate-ID prevention, recorded-consent acknowledgement and encrypted reference crop |
+| Human review | Side-by-side probe/reference evidence, cosine score, observation source, expiry, confirm/reject/uncertain actions |
+| Participants | Searchable gallery, encrypted references and explicit deletion confirmation |
+| Activity | Real session events, completed-review counts and metadata-only JSON export |
+| Quick actions | Ctrl/⌘ K command menu, keyboard navigation and contextual action availability |
+| Help and settings | Guided first test, connection recovery, actual runtime information and provisional policy details |
+
+The interaction design uses familiar contextual controls, progressive disclosure, explicit uncertain/error states and keyboard support. It is a custom application; it does not claim compliance with an unspecified official OpenAI UI framework. No external model API is required by the recognition pipeline.
+
+## Your first end-to-end test
+
+1. Open the application. Choose **Live camera** and allow camera access, or choose **Test an image** and select a JPEG/PNG/WebP image of a consenting participant. You can also drop an image on the capture area.
+2. Follow the **Capture assistant** until enrollment is ready. Camera mode needs three usable observations; image mode uses one independent snapshot.
+3. Click **Enroll participant**, enter a research ID such as `P001` and acknowledge the participant's recorded consent to store a template and reference crop.
+4. Capture a **separate observation** or use another image. A qualifying candidate enters the review queue; a person outside the gallery can remain unknown. Poor evidence remains insufficient rather than being forced into an identity.
+5. Compare the new observation and enrollment reference. Confirm a demonstrative alert, reject the candidate or mark it uncertain.
+6. Open **Activity** to inspect real events or export session metadata. Open **Participants** to search or delete an enrollment.
+
+Stop pauses camera capture and clears the active tracking buffer. Pending review crops remain available for up to two minutes. **Clear capture** removes active and pending evidence. Closing/reloading the page requests transient cleanup. Background cleanup handles abandoned evidence after expiry.
+
+Image tests never masquerade as multi-frame evidence: every image analysis starts a fresh single-observation track. Reusing the same image validates functionality only; it cannot establish recognition accuracy. Browser-visible figures are measured processing/session values, not benchmark accuracy claims.
+
+## What runs behind the interface
+
+- YuNet detection with five-landmark SFace alignment and 128-dimensional embeddings, on **OpenCV CPU**.
+- Geometry-based temporary tracking, an appearance consistency guard and a bounded 12-observation uniform-pooling buffer.
+- Exact cosine gallery search with candidate, unknown, ambiguous, insufficient-evidence and empty-gallery states.
+- Versioned, encrypted participant templates, authorized reference thumbnails and encrypted audit events.
+- Input-size bounds, random per-run API access key, same-origin controls and loopback-only serving.
+- Passage-level offline evaluation utility that preserves failures in the denominator and clusters uncertainty by participant.
+
+Default cosine **0.45**, distinct-identity gap **0.06**, quality gates and tracking settings are provisional engineering values. They have not been calibrated to project FPIR. A score is a similarity, not a probability. A one-person gallery has no distinct second candidate with which to measure ambiguity.
+
+NVIDIA acceleration, stronger recognition models, the proposed research controller, federated/private learning, fairness mitigation and presentation-attack evaluation remain separate work packages. Merely installing CUDA does not accelerate this CPU adapter. A new incompatible encoder needs its own gallery and calibration.
+
+## Automated checks
+
+Python/API and decision tests:
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Use one CSV row for **every independently annotated person passage**, including passages with failed detection or insufficient evidence. Required columns:
+On Linux/macOS use `.venv/bin/python`. Test data directories are temporary and disposable.
+
+The browser suite launches a **separate real-model server** and isolated Chromium session, then checks frontend-to-backend flows, image enrollment, reference comparison, human review, export, deletion, keyboard navigation, synthetic camera capture, permission recovery and mobile overflow. The public upstream image used by these engineering checks is downloaded transiently and is not a research dataset or redistributed participant record.
+
+```powershell
+# Requires Node.js 22+ in addition to the Python installation above
+npm ci
+npx playwright install chromium
+.\.venv\Scripts\python.exe scripts/prepare_e2e.py
+npm run test:e2e
+```
+
+For browser tests on Windows, activate the virtual environment first (`.\.venv\Scripts\Activate.ps1`) or put its `Scripts` directory on PATH, so Playwright's `python` command uses the installed application. On Linux use `source .venv/bin/activate`. The application launcher itself does not require environment activation.
+
+GitHub Actions runs Python checks and browser tests on pushes to `dev`. The **Verify application** workflow uploads screenshots, an HTML report and failure traces as `browser-test-evidence` (7-day retention). The cloud browser in this chat cannot access the execution workspace's localhost; check the workflow results for rendered-browser validation of a given commit. Physical laptop webcam and Windows behavior still require a target-device acceptance run.
+
+## Privacy and storage
+
+`data/` contains encrypted templates, encrypted 160×160 enrollment reference crops, encrypted audit records and, by default, a local encryption key. The consent acknowledgement explicitly includes saving that reference crop. Ordinary camera frames/video are not recorded by the app. Temporary probe crops and decrypted templates exist in the matching process and authorized browser memory.
+
+Fernet provides authenticated encryption at rest. The default key sits beside the encrypted files, so protection relies on OS-account/disk access controls; obtaining the entire folder or process memory defeats that separation. POSIX file permissions are applied where supported. A valid Fernet key can instead be supplied through `FACE_RESEARCH_KEY` before first enrollment, consistently on every subsequent run. Losing the key makes saved data unreadable. Key rotation is not implemented.
+
+Deleting a participant removes the active template, reference crop and transient evidence. Pseudonymous audit events remain; there is no automatic audit-retention or backup-purge policy. Do not publish `data/`, keys, face images or decrypted audit exports. The metadata-only export contains pseudonymous activity; its caption explains that it contains no images or embeddings.
+
+The service binds to `127.0.0.1` for one local operator. Public hosting, multi-user role management and production transport/security hardening require additional work. Exact cosine search decrypts authorized vectors in RAM; encryption is distinct from differential privacy and does not search ordinary ciphertext.
+
+## Offline research evaluation
+
+Use independently annotated passages, with one CSV row for every person-passage opportunity, including failures:
 
 | Column | Meaning |
 | --- | --- |
-| passage_id | Unique person-passage opportunity, not individual frame ID |
-| participant_id | Ground-truth participant cluster ID, including non-enrolled people |
+| passage_id | Unique passage opportunity, not an individual frame |
+| participant_id | Independent ground-truth participant cluster ID |
 | enrolled | `1` for enrolled, `0` for non-enrolled |
-| true_id | Enrolled research ID; empty for non-enrolled |
-| predicted_id | Candidate identity; empty when no nomination occurred |
+| true_id | Enrolled ID; empty for non-enrolled |
+| predicted_id | Nominated ID; empty if no nomination |
 | outcome | `candidate`, `unknown`, `insufficient_evidence` or `failure` |
 
 ```powershell
 .\.venv\Scripts\python.exe -m face_research.evaluate passages.csv --output results/run.json
 ```
 
-This utility evaluates frozen final machine outcomes and retains failures in denominators. It is not a full streaming replay or calibration tool. Do not export per-frame UI states directly as independent passage rows, or use reviewer confirmations as ground truth. The live demo does not yet generate independently annotated passage outcomes. Bootstrap intervals can be degenerate with tiny samples or zero errors and do not justify very-low-FPIR claims.
+The evaluator does not supply missing ground truth, calibrate a full streaming stopping policy or turn correlated frames into independent trials. Reviewer confirmation is not ground truth. Small-sample and zero-error bootstrap intervals may be degenerate and cannot justify extreme rare-error claims.
 
-See `docs/IMPLEMENTATION_STATUS.md` for objective mapping, next milestones and measured-check boundaries. Third-party model notices are in `models/`; upstream references are in `docs/SOURCES.md`.
+Hardware diagnostics: `.venv\Scripts\python.exe -m face_research.cli doctor`. Authorized local audit inspection: `.venv\Scripts\python.exe -m face_research.cli audit`.
+
+Project alignment and remaining research work are in `docs/IMPLEMENTATION_STATUS.md`; model provenance/notices are in `docs/SOURCES.md` and `models/`. Original project manuscripts are unchanged.

@@ -1,5 +1,12 @@
 # Implementation checkpoint — 5 December 2026
 
+## v0.2 workspace update
+
+The complete frontend now includes guided capture, camera selection, separate image testing, contextual enrollment, encrypted enrollment reference crops, side-by-side human review, a searchable participant gallery, session activity/export, settings/help dialogs and a keyboard command palette. `python run.py` prepares and opens the complete application. Image and camera evidence remain separate: one snapshot versus at least three usable live observations. Camera Stop retains pending reviews until expiry; Clear removes transient evidence.
+
+The Python/API suite has 22 passing tests. A seven-scenario Playwright suite and GitHub Actions workflow check real-model browser flows, synthetic camera access, denied-permission recovery and responsive layout. Browser verification for each commit is recorded by the workflow; do not infer success from merely providing the test suite.
+
+
 ## Authoritative project sources
 
 - `final synopsis (2)-4.docx` — approved aim, three objectives and methodology.
@@ -14,7 +21,7 @@ The supplied originals are unchanged. No source manuscript or measured research 
 | --- | --- | --- |
 | O1: Robust recognition under environmental variation | Detection/alignment, fixed encoder, exact search, quality gates, bounded uniform pooling, unknown/ambiguous/insufficient-evidence handling | Recorded-video causal replay; E0 single frame and E1 best/uniform/quality pooling; stronger encoders; pose/occlusion assessment; strong tracking; diverse buffers; calibrated controller; held-out condition tests |
 | O2: Fairness and privacy | Consented pseudonymous enrollment, authenticated local access, encrypted templates/audit, active template deletion, no raw video persistence | Consented subgroup labels, group error/coverage/delay, measured bias mitigation, retention controls, centralized versus federated learning, participant-level differential privacy/accountant, attack protocol and held-out attack tests |
-| O3: Practical effectiveness | Candidate queue, confirm/reject/uncertain review, recorded reviewer time and decision, provisional deduplication per temporary track | Independent ground truth, enrollment reference images, multi-frame review evidence, camera-hour exposure accounting, passage deduplication, reviewer study, workload and time-to-decision comparison |
+| O3: Practical effectiveness | Candidate queue, confirm/reject/uncertain review, recorded reviewer time and decision, provisional deduplication per temporary track | Independent ground truth, multi-frame review evidence, camera-hour exposure accounting, passage deduplication, reviewer study, workload and time-to-decision comparison |
 
 These foundations do not establish full completion of any PhD objective. Fairness analysis is not bias mitigation, encryption is not differential privacy, and a technical demonstration does not measure population crime reduction.
 
@@ -42,7 +49,7 @@ NVIDIA purchase/model selection is deliberately deferred until the laptop worklo
 - Automated tests exercise open-set and ambiguity handling, invalid vectors, bounded buffers, track expiry/contamination safeguards, encryption, consent, deletion, authentication, input bounds, stale enrollment, review expiry, poor-quality outcomes and complete evaluation denominators.
 - Real model smoke check: the pinned YuNet and SFace files loaded, detected a face in an upstream OpenCV sample, produced a unit-normalized 128-dimensional embedding, and returned no detections on a blank image. See `model-smoke-check.json`. This is an inference check, not a recognition benchmark.
 - Testing environment: Linux, Python 3.12.16, CPU only. `requirements-tested.txt` records exact installed versions. Target laptop/Windows, real webcam and NVIDIA checks are pending.
-- Browser automation could not launch: the available Chromium launcher lacked its binary and the downloadable browser endpoint was unavailable. HTML/API delivery and JavaScript syntax were checked; rendered layout, real browser camera interaction and visual behavior require a target-browser check.
+- The hosted browser cannot access the execution workspace localhost. An isolated Playwright server/browser suite is supplied and run through GitHub Actions; use its current run result as the rendered-browser evidence. Physical-camera behavior still requires the target laptop.
 
 ## Inputs needed for later evidence gates
 

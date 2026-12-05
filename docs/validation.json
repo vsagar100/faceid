@@ -3,7 +3,7 @@
   "python": "3.12.16",
   "environment": "Linux CPU execution workspace, not the target laptop",
   "automated_tests": {
-    "passed": 18,
+    "passed": 22,
     "failed": 0,
     "warnings": 2,
     "warnings_detail": [
@@ -27,5 +27,11 @@
     "Target Windows/laptop installation and physical camera",
     "NVIDIA inference",
     "Research recognition accuracy, FPIR calibration, subgroup fairness or spoof resistance"
-  ]
+  ],
+  "application_version": "0.2.0",
+  "browser_suite": {
+    "scenarios": 7,
+    "runtime": "isolated Chromium plus real YuNet/SFace server",
+    "result": "Check Verify application workflow for the matching commit; not inferred from API checks"
+  }
 }

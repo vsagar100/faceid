@@ -1,0 +1,44 @@
+name: Verify application
+on:
+  push:
+    branches: [dev]
+  pull_request:
+    branches: [dev, main]
+permissions:
+  contents: read
+jobs:
+  end-to-end:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install Python application
+        run: |
+          python -m pip install -r requirements-tested.txt
+          python -m pip install -e . --no-deps
+      - name: Check API and decision logic
+        run: python -m pytest -q
+      - name: Install isolated browser test dependencies
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+      - name: Prepare real-model engineering fixtures
+        run: python scripts/prepare_e2e.py
+      - name: Test browser-to-model workflows
+        run: npm run test:e2e
+      - name: Retain browser test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-test-evidence
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
