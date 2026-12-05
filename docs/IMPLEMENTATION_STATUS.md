@@ -1,5 +1,13 @@
 # Implementation checkpoint — 5 December 2026
 
+## v0.3 reviews and report evidence
+
+The original queue is preserved. A left-panel Reviews & reports page mirrors its live actions and provides an opt-in encrypted archive, notes, filters, selection and XLSX export. Stored outcomes distinguish pending, human-confirmed, rejected, uncertain, expired and cleared evidence. Excel exports embed both images, include capture/model/policy provenance and offer printable comparison panels. This implements report preparation; it does not establish new recognition results.
+
+Persistence uses the existing key with encrypted SQLite payloads (500 records maximum); capture defaults off. Live review TTL remains unchanged. Participant deletion purges associated saved evidence, while exported files/backups need separate retention management. Exports contain up to 100 selected/filtered records and are not encrypted. See the README for detailed lifecycle semantics.
+
+The local Python suite has 32 passing tests. Two added browser scenarios cover synchronized review, saved notes/history, XLSX download and mobile report controls; current CI results provide the rendered-browser evidence for a commit.
+
 ## v0.2 workspace update
 
 The complete frontend now includes guided capture, camera selection, separate image testing, contextual enrollment, encrypted enrollment reference crops, side-by-side human review, a searchable participant gallery, session activity/export, settings/help dialogs and a keyboard command palette. `python run.py` prepares and opens the complete application. Image and camera evidence remain separate: one snapshot versus at least three usable live observations. Camera Stop retains pending reviews until expiry; Clear removes transient evidence.

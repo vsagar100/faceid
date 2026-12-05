@@ -9,11 +9,12 @@ from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
 from threading import Lock
+from datetime import date
 
 import cv2
 import numpy as np
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -22,6 +23,7 @@ from . import __version__
 from .core import Policy, Tracker, identify
 from .storage import utcnow
 from .vision import decode_jpeg
+from .evidence import ArchiveFull, OUTCOMES, filter_records
 
 STATIC = Path(__file__).parent / 'static'
 
@@ -35,6 +37,29 @@ class Enrollment(BaseModel):
 class Review(BaseModel):
     model_config = ConfigDict(extra='forbid')
     action: str = Field(pattern=r'^(confirm|reject|uncertain)$')
+
+
+class ReportSettings(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    capture_enabled: StrictBool
+
+
+class ReportNotes(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    reviewer: str = Field(default='', max_length=80)
+    notes: str = Field(default='', max_length=1000)
+
+
+class ReportExport(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    ids: list[str] | None = Field(default=None, min_length=1, max_length=100)
+    search: str = Field(default='', max_length=100)
+    status: str = ''
+    source: str = ''
+    date_from: str = ''
+    date_to: str = ''
+    title: str = Field(default='FaceID review evidence', min_length=1, max_length=120)
+    prepared_by: str = Field(default='', max_length=80)
 
 
 def face_reference(image, box):
@@ -55,6 +80,9 @@ class Session:
         self.events = deque(maxlen=60)
         self.processed = self.reviewed = self.confirmed = 0
         self.started_at = utcnow()
+        self.capture_reports = store.reports.state()['capture_enabled']
+        self.report_warning = ''
+        store.reports.recover_pending()
         self.clear()
 
     def note(self, kind, text, participant=None):
@@ -70,11 +98,16 @@ class Session:
         self.latest_source = None
 
     def clear(self):
+        for record_id in self.pending:
+            self.store.reports.update(record_id, status='cleared', resolution_reason='Transient session evidence cleared')
         self.stop_capture()
         self.pending.clear()
         self.session_id = uuid.uuid4().hex
 
     def expire(self, now):
+        for record_id, record in self.pending.items():
+            if now - record['created'] >= 120:
+                self.store.reports.update(record_id, status='expired', resolution_reason='Review window elapsed')
         self.pending = {key: value for key, value in self.pending.items() if now - value['created'] < 120}
         lifetime = 120 if self.latest_source == 'image' else 3
         if now - self.latest_at > lifetime:
@@ -124,11 +157,20 @@ class Session:
                 event = {'created': now, 'captured_at': utcnow(), 'participant': decision['participant'],
                          'score': decision['score'], 'gap': decision['gap'], 'track': track.id,
                          'samples': len(track.vectors), 'evidence': reference, 'source': source,
-                         'model': self.engine.model_id, 'policy': self.policy.version}
+                         'model': self.engine.model_id, 'policy': self.policy.version,
+                         'reference': self.store.records[decision['participant']].get('reference'),
+                         'threshold': self.policy.threshold, 'margin_threshold': self.policy.margin,
+                         'gallery_version': self.store.gallery_version, 'session': self.session_id}
                 self.store.audit({'type': 'nomination', 'event': event_id, 'session': self.session_id,
                                   'track': track.id, 'participant': decision['participant'], 'score': decision['score'],
                                   'source': source, 'policy': self.policy.__dict__})
                 self.pending[event_id] = event
+                if self.capture_reports:
+                    try:
+                        self.store.reports.put_many([self.report_snapshot(event_id, event)])
+                        self.report_warning = ''
+                    except ArchiveFull as error:
+                        self.report_warning = str(error)
                 track.reviewed_or_queued = True
                 self.note('candidate', 'Candidate ready for human review', decision['participant'])
             elapsed = (time.perf_counter() - start) * 1000
@@ -146,6 +188,18 @@ class Session:
                  **{k: v for k, v in value.items() if k != 'created'},
                  'expires_in_seconds': max(0, int(120 - (time.monotonic() - value['created'])))}
                 for key, value in self.pending.items()]
+
+    def report_snapshot(self, record_id, event):
+        return {'id': record_id, **{key: value for key, value in event.items() if key != 'created'},
+                'status': 'pending', 'reviewer': '', 'notes': '', 'reviewed_at': ''}
+
+    def report_records(self):
+        records = {record['id']: {**record, 'saved': True} for record in self.store.reports.all()}
+        for record_id, event in self.pending.items():
+            if record_id not in records:
+                records[record_id] = {**self.report_snapshot(record_id, event), 'saved': False}
+            records[record_id]['expires_in_seconds'] = max(0, int(120 - (time.monotonic() - event['created'])))
+        return list(records.values())
 
     def enroll(self, participant, consent):
         with self.lock:
@@ -227,6 +281,7 @@ def create_app(engine, store, token, policy=None):
                     'policy': session.policy.__dict__, 'participants': sorted(store.records),
                     'participant_details': store.participants(), 'pending': session.public_pending(),
                     'summary': session.summary(), 'activity': list(session.events), 'readiness': session.readiness(),
+                    'reports': {**store.reports.state(), 'warning': session.report_warning},
                     'system': {'python': platform.python_version(), 'opencv': cv2.__version__, 'os': platform.system()}}
 
     async def analyze_request(request, source):
@@ -283,6 +338,7 @@ def create_app(engine, store, token, policy=None):
                          'participant': event['participant'], 'track': event['track'], 'action': body.action,
                          'score': event['score'], 'source': event['source'],
                          'review_seconds': round(time.monotonic() - event['created'], 2), 'policy': session.policy.__dict__})
+            store.reports.update(event_id, status={'confirm': 'confirmed', 'reject': 'rejected', 'uncertain': 'uncertain'}[body.action], reviewed_at=utcnow())
             session.reviewed += 1
             session.confirmed += int(body.action == 'confirm')
             session.note(body.action, {'confirm': 'Demonstrative alert confirmed', 'reject': 'Candidate rejected',
@@ -314,5 +370,108 @@ def create_app(engine, store, token, policy=None):
                        'scope': 'Engineering session only; no accuracy or calibrated FPIR claim. No images or embeddings included.'}
             store.audit({'type': 'session_export', 'session': session.session_id})
             return payload
+
+    def report_rows(search='', status='', source='', date_from='', date_to=''):
+        if len(search) > 100 or status and status not in OUTCOMES or source not in {'', 'camera', 'image'}:
+            raise HTTPException(422, 'Invalid evidence filters.')
+        try:
+            for value in (date_from, date_to):
+                if value:
+                    date.fromisoformat(value)
+            if date_from and date_to and date_from > date_to:
+                raise ValueError()
+        except ValueError as error:
+            raise HTTPException(422, 'Use a valid UTC date range.') from error
+        session.expire(time.monotonic())
+        return filter_records(session.report_records(), search, status, source, date_from, date_to)
+
+    @app.get('/api/reports')
+    def report_list(search: str = '', status: str = '', source: str = '', date_from: str = '', date_to: str = '', page: int = 1):
+        if page < 1:
+            raise HTTPException(422, 'Page must be positive.')
+        with session.lock:
+            rows = report_rows(search, status, source, date_from, date_to)
+            return {'records': rows[(page-1)*20:page*20], 'total': len(rows), 'page': page, 'page_size': 20,
+                    'settings': {**store.reports.state(), 'warning': session.report_warning}}
+
+    @app.put('/api/reports/settings')
+    def report_settings(body: ReportSettings):
+        with session.lock:
+            store.reports.set_capture(body.capture_enabled)
+            session.capture_reports = body.capture_enabled
+            session.report_warning = ''
+            store.audit({'type': 'report_capture_setting', 'enabled': body.capture_enabled})
+            return store.reports.state()
+
+    @app.post('/api/reports/save-pending')
+    def save_pending():
+        with session.lock:
+            session.expire(time.monotonic())
+            try:
+                count = store.reports.put_many([session.report_snapshot(key, value) for key, value in session.pending.items()])
+            except ArchiveFull as error:
+                raise HTTPException(409, str(error)) from error
+            session.report_warning = ''
+            store.audit({'type': 'save_pending_report_evidence', 'count': count})
+            return {'saved': count}
+
+    @app.post('/api/reports/export')
+    def export_reports(body: ReportExport):
+        with session.lock:
+            if body.ids is not None:
+                all_records = {record['id']: record for record in report_rows()}
+                if any(key not in all_records for key in body.ids):
+                    raise HTTPException(409, 'Selected evidence expired or was deleted. Refresh the list and select again.')
+                rows = [all_records[key] for key in dict.fromkeys(body.ids)]
+                selection = f'{len(rows)} explicitly selected evidence records'
+            else:
+                filters = {key: getattr(body, key) for key in ['search', 'status', 'source', 'date_from', 'date_to']}
+                rows = report_rows(**filters)
+                selection = str(filters)
+            if not rows:
+                raise HTTPException(409, 'No current or saved evidence matches this export.')
+            if len(rows) > 100:
+                raise HTTPException(413, 'Export up to 100 records at a time. Narrow the filters or select specific records.')
+            metadata = {'exported_at': utcnow(), 'version': __version__, 'selection': selection}
+            # The session lock protects a consistent snapshot, then is released during workbook generation.
+        from .excel_report import build_workbook
+        content = build_workbook(rows, metadata, body.title, body.prepared_by)
+        with session.lock:
+            store.audit({'type': 'report_excel_export', 'count': len(rows), 'evidence_ids': [row['id'] for row in rows]})
+        return Response(content, media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                        headers={'Content-Disposition': 'attachment; filename="faceid-review-evidence.xlsx"'})
+
+    @app.get('/api/reports/{record_id}')
+    def report_detail(record_id: str):
+        with session.lock:
+            record = next((row for row in report_rows() if row['id'] == record_id), None)
+            if record is None:
+                raise HTTPException(404, 'Evidence expired or was deleted.')
+            return record
+
+    @app.put('/api/reports/{record_id}/notes')
+    def report_notes(record_id: str, body: ReportNotes):
+        with session.lock:
+            record = next((row for row in report_rows() if row['id'] == record_id), None)
+            if record is None:
+                raise HTTPException(404, 'Evidence expired or was deleted.')
+            try:
+                store.reports.put_many([record])
+            except ArchiveFull as error:
+                raise HTTPException(409, str(error)) from error
+            updated = store.reports.update(record_id, reviewer=body.reviewer.strip(), notes=body.notes.strip())
+            store.audit({'type': 'report_notes', 'evidence_id': record_id})
+            return updated
+
+    @app.delete('/api/reports/{record_id}')
+    def delete_report(record_id: str):
+        with session.lock:
+            removed = store.reports.delete(record_id)
+            pending = session.pending.pop(record_id, None)
+            if not removed and pending is None:
+                raise HTTPException(404, 'Evidence already expired or was deleted.')
+            session.report_warning = ''
+            store.audit({'type': 'delete_report_evidence', 'evidence_id': record_id})
+            return {'deleted': record_id}
 
     return app

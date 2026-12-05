@@ -26,7 +26,7 @@ class Store:
             key = secret.encode("ascii")
         elif key_path.exists():
             key = key_path.read_bytes()
-        elif self.path.exists() or (self.root / "audit.enc.jsonl").exists():
+        elif self.path.exists() or (self.root / "audit.enc.jsonl").exists() or (self.root / "reviews.sqlite3").exists():
             raise ValueError("Encryption key missing. Restore the original key; do not replace it.")
         else:
             key = Fernet.generate_key()
@@ -46,6 +46,8 @@ class Store:
                 vector = unit(record["embedding"])
                 if vector.size != 128:
                     raise ValueError("Invalid template dimension")
+        from .evidence import EvidenceArchive
+        self.reports = EvidenceArchive(self.root, self.cipher)
 
     def gallery(self):
         return {key: unit(value["embedding"]) for key, value in self.records.items()}
@@ -90,6 +92,7 @@ class Store:
     def delete(self, participant):
         if participant not in self.records:
             raise KeyError(participant)
+        self.reports.purge_participant(participant)
         record = self.records.pop(participant)
         try:
             self.save()

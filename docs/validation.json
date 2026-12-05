@@ -3,7 +3,7 @@
   "python": "3.12.16",
   "environment": "Linux CPU execution workspace, not the target laptop",
   "automated_tests": {
-    "passed": 22,
+    "passed": 32,
     "failed": 0,
     "warnings": 2,
     "warnings_detail": [
@@ -28,10 +28,18 @@
     "NVIDIA inference",
     "Research recognition accuracy, FPIR calibration, subgroup fairness or spoof resistance"
   ],
-  "application_version": "0.2.0",
+  "application_version": "0.3.0",
   "browser_suite": {
-    "scenarios": 7,
+    "scenarios": 9,
     "runtime": "isolated Chromium plus real YuNet/SFace server",
     "result": "Check Verify application workflow for the matching commit; not inferred from API checks"
-  }
+  },
+  "report_checks": [
+    "Encrypted history and setting persistence",
+    "Immutable image snapshot and outcome lifecycle",
+    "Actual XLSX embedded media, printable panels and provenance",
+    "Formula-like values remain literal text",
+    "Filtered and selected exports reject expired/deleted missing items",
+    "Opt-in/capacity behavior and participant evidence deletion"
+  ]
 }

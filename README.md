@@ -1,6 +1,6 @@
 # FaceID Research Studio
 
-A complete local face-recognition research application: a responsive frontend, FastAPI backend, real YuNet/SFace inference, encrypted participant gallery and human review workflow. Version **0.2.0** is the laptop-first demonstrative baseline for the PhD project.
+A complete local face-recognition research application: a responsive frontend, FastAPI backend, real YuNet/SFace inference, encrypted participant gallery and human review workflow. Version **0.3.0** is the laptop-first demonstrative baseline for the PhD project.
 
 ## Start the whole application
 
@@ -34,6 +34,7 @@ py -3.12 run.py --port 8767 --no-browser
 | Enrollment | Research-ID validation, duplicate-ID prevention, recorded-consent acknowledgement and encrypted reference crop |
 | Human review | Side-by-side probe/reference evidence, cosine score, observation source, expiry, confirm/reject/uncertain actions |
 | Participants | Searchable gallery, encrypted references and explicit deletion confirmation |
+| Reviews & reports | Synchronized live queue, encrypted opt-in evidence archive, UTC/source/outcome filters, reviewer notes and Excel export with embedded images |
 | Activity | Real session events, completed-review counts and metadata-only JSON export |
 | Quick actions | Ctrl/⌘ K command menu, keyboard navigation and contextual action availability |
 | Help and settings | Guided first test, connection recovery, actual runtime information and provisional policy details |
@@ -49,9 +50,23 @@ The interaction design uses familiar contextual controls, progressive disclosure
 5. Compare the new observation and enrollment reference. Confirm a demonstrative alert, reject the candidate or mark it uncertain.
 6. Open **Activity** to inspect real events or export session metadata. Open **Participants** to search or delete an enrollment.
 
-Stop pauses camera capture and clears the active tracking buffer. Pending review crops remain available for up to two minutes. **Clear capture** removes active and pending evidence. Closing/reloading the page requests transient cleanup. Background cleanup handles abandoned evidence after expiry.
+Stop pauses camera capture and clears the active tracking buffer. Pending review crops remain available for up to two minutes. **Clear capture** removes active and pending evidence; explicitly saved report records remain until deleted. Closing/reloading the page requests transient cleanup. Background cleanup handles abandoned evidence after expiry.
 
 Image tests never masquerade as multi-frame evidence: every image analysis starts a fresh single-observation track. Reusing the same image validates functionality only; it cannot establish recognition accuracy. Browser-visible figures are measured processing/session values, not benchmark accuracy claims.
+
+## Review evidence and Excel reports
+
+The original workspace **Review queue** retains its layout and actions. The new **Reviews & reports** item in the left navigation offers the same pending queue and a second **Evidence history** view. A decision in either place updates both.
+
+- **Save new candidate evidence** is off by default. Enable it only where the study consent covers retaining probe images. It saves new candidate crops, the exact enrollment-reference snapshot, capture context and subsequent review outcomes in encrypted local storage. It applies to future candidates; use **Save current pending evidence** to retain the current queue.
+- Live review still expires after two minutes. Saved evidence remains reportable as **Expired** when unreviewed, or **Cleared** when its transient session is reset. Confirmed/rejected/uncertain outcomes remain distinct. Expired/cleared records cannot be retrospectively turned into a live confirmation. Existing already-expired crops cannot be recovered.
+- Search research IDs/notes, filter by outcome/source/UTC date, select rows across pages, and add a reviewer label or report notes. Saving notes explicitly retains that evidence, even if automatic capture is off.
+- **Export Excel** exports the pending view, the filtered history, or the selected rows. Choose a title and optional prepared-by label. The workbook contains **Overview**, **Review evidence**, **Report panels** and **Provenance** sheets. Probe/reference images are embedded as actual workbook images, not external links. The evidence table is filterable, and the comparison panels have page breaks for report printing.
+- A report export is limited to 100 records; narrow filters or use selected rows for larger collections. The encrypted archive holds up to 500 records. When full, saving stops with an explicit message while live review continues; existing evidence is never silently overwritten. Exporting an unsaved pending item does not automatically retain it on the server.
+- Saved evidence lives in `data/reviews.sqlite3`; its payloads and capture setting are encrypted with the existing local key. Only random evidence identifiers remain outside the encrypted payload. The capture setting survives a restart; unresolved prior-session pending records become expired. SQLite connections are closed after each operation for Windows compatibility.
+- Delete individual evidence with its confirmation dialog. Deleting a participant also removes associated saved report evidence and all pending session evidence. Pseudonymous audit events remain. Downloaded files and filesystem backups are not recalled or securely erased; manage those under the study retention policy.
+
+The Excel file is **not encrypted** and contains face images. Keep it within the authorized report audience. Notes and titles are written as literal text, including formula-like inputs. Similarity scores and reviewer decisions are not accuracy measurements or independent identity ground truth. The original **Activity → Export session** JSON still excludes images and embeddings.
 
 ## What runs behind the interface
 
@@ -92,7 +107,7 @@ GitHub Actions runs Python checks and browser tests on pushes to `dev`. The **Ve
 
 ## Privacy and storage
 
-`data/` contains encrypted templates, encrypted 160×160 enrollment reference crops, encrypted audit records and, by default, a local encryption key. The consent acknowledgement explicitly includes saving that reference crop. Ordinary camera frames/video are not recorded by the app. Temporary probe crops and decrypted templates exist in the matching process and authorized browser memory.
+`data/` contains encrypted templates, encrypted 160×160 enrollment reference crops, optional encrypted report evidence, encrypted audit records and, by default, a local encryption key. The consent acknowledgement explicitly includes saving that reference crop. Ordinary camera frames/video are not recorded by the app. Temporary probe crops and decrypted templates exist in the matching process and authorized browser memory.
 
 Fernet provides authenticated encryption at rest. The default key sits beside the encrypted files, so protection relies on OS-account/disk access controls; obtaining the entire folder or process memory defeats that separation. POSIX file permissions are applied where supported. A valid Fernet key can instead be supplied through `FACE_RESEARCH_KEY` before first enrollment, consistently on every subsequent run. Losing the key makes saved data unreadable. Key rotation is not implemented.
 

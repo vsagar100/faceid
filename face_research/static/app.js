@@ -48,7 +48,7 @@ function setConnection(connected) {
   $('connection-label').textContent = connected ? 'Local engine connected' : 'Connect local engine';
   controls();
 }
-async function api(path, options = {}) {
+async function api(path, options = {}, binary = false) {
   let response;
   try {
     response = await fetch(path, { ...options, signal: AbortSignal.timeout(30000),
@@ -60,6 +60,7 @@ async function api(path, options = {}) {
   if (response.status === 401) {
     setConnection(false); sessionStorage.removeItem('faceid.session');
   }
+  if (response.ok && binary) return response.blob();
   let value;
   try { value = await response.json(); } catch { throw new Error('The engine returned an unexpected response. Please restart it.'); }
   if (!response.ok) {
@@ -89,17 +90,18 @@ function controls() {
 function setBusy(value) { state.busy = value; controls(); }
 function view(name) {
   state.view = name;
-  for (const value of ['workspace', 'participants', 'activity']) {
+  for (const value of ['workspace', 'participants', 'reports', 'activity']) {
     $(`view-${value}`).hidden = value !== name;
     const nav = document.querySelector(`[data-view="${value}"]`);
     nav.classList.toggle('active', value === name);
     if (value === name) nav.setAttribute('aria-current', 'page'); else nav.removeAttribute('aria-current');
   }
-  $('breadcrumb-page').textContent = name[0].toUpperCase() + name.slice(1);
+  $('breadcrumb-page').textContent = name === 'reports' ? 'Reviews & reports' : name[0].toUpperCase() + name.slice(1);
   $('main').focus({ preventScroll: true });
   window.scrollTo({ top: 0, behavior: 'instant' });
   if (name === 'participants') renderParticipants(true);
   if (name === 'activity') renderActivity(true);
+  if (name === 'reports') loadReports().catch(error => toast(error.message, true));
 }
 function drawLatency(values) {
   const canvas = $('latency-chart'), ctx = canvas.getContext('2d');
@@ -120,6 +122,7 @@ function renderMetrics() {
   $('metric-participants').textContent = count; $('nav-participants').textContent = count;
   $('metric-frames').textContent = summary.processed || 0;
   $('metric-latency').textContent = summary.processing_p50_ms ?? '—';
+  $('nav-reports').textContent = pending; $('reports-pending-count').textContent = pending;
   $('metric-pending').textContent = pending; $('review-count').textContent = pending;
   $('notification-count').hidden = !pending; $('notification-count').textContent = pending;
   $('review-metric-note').textContent = pending ? 'Your decision makes the difference' : 'All clear for now';
@@ -246,13 +249,16 @@ function renderReviews(force = false) {
   const records = state.status?.pending || [], signature = records.map(record => record.id).join(',');
   if (!force && signature === reviewSignature) {
     for (const record of records) {
-      const timer = document.querySelector(`[data-review-expiry="${record.id}"]`);
-      if (timer) timer.textContent = `Evidence expires in ${record.expires_in_seconds}s`;
+      for (const timer of document.querySelectorAll(`[data-review-expiry="${record.id}"]`)) timer.textContent = `Evidence expires in ${record.expires_in_seconds}s`;
     }
     return;
   }
   reviewSignature = signature;
-  const container = $('reviews'); container.replaceChildren();
+  renderReviewCards($('reviews'), records);
+  renderReviewCards($('reports-live-reviews'), records);
+}
+function renderReviewCards(container, records) {
+  container.replaceChildren();
   if (!records.length) {
     const empty = el('div', undefined, 'empty-state small-empty'), mark = el('div', undefined, 'empty-icon');
     mark.append(icon('shield')); empty.append(mark, el('h3', 'You’re all caught up.'),
@@ -324,6 +330,8 @@ async function refresh() {
     const data = await api('/api/status'); state.status = data; setConnection(true);
     sessionStorage.setItem('faceid.session', state.token);
     renderMetrics(); renderAssistant(); renderParticipants(); renderReviews(); renderActivity(); renderSettings();
+    renderReportSettings();
+    if (state.view === 'reports') loadReports().catch(error => toast(error.message, true));
     return data;
   })();
   try { return await refreshPromise; } finally { refreshPromise = null; }
@@ -494,6 +502,7 @@ function commands() {
     { text: 'Enroll current participant', icon: 'users', hint: 'Gallery', run: openEnrollment, disabled: !state.status?.readiness.ready },
     { text: 'Open participant gallery', icon: 'users', hint: 'Navigate', run: () => view('participants') },
     { text: 'Review candidate matches', icon: 'shield', hint: 'Review', run: reviewQueue },
+    { text: 'Reviews, evidence and Excel reports', icon: 'shield', hint: 'Report', run: () => view('reports') },
     { text: 'Show session activity', icon: 'activity', hint: 'Navigate', run: () => view('activity') },
     { text: 'Engine and policy settings', icon: 'settings', hint: 'Details', run: () => modal('settings-dialog') },
     { text: 'Getting started', icon: 'help', hint: 'Guide', run: () => modal('help-dialog') },
@@ -579,3 +588,179 @@ setInterval(() => { if (state.connected && !state.busy && !document.hidden) refr
 renderMetrics(); renderAssistant(); renderParticipants(true); renderReviews(true); renderActivity(true); controls();
 if (state.token) refresh().then(() => cameras()).catch(error => { setConnection(false); $('connect-error').textContent = error.message; $('connect-error').hidden = false; modal('connect-dialog'); });
 else { setConnection(false); modal('connect-dialog'); }
+
+// Durable report evidence is opt-in; the live queue continues to use its original view.
+const reportState = { mode: 'pending', page: 1, total: 0, rows: [], selected: new Set(),
+  signature: '', request: 0, detailId: null, deleteId: null };
+const reportOutcomeLabels = { pending: 'Pending review', confirmed: 'Confirmed', rejected: 'Rejected',
+  uncertain: 'Uncertain', expired: 'Expired', cleared: 'Cleared' };
+let reportSearchTimer;
+function reportFilters() {
+  return reportState.mode === 'pending' ? { status: 'pending' } : {
+    search: $('report-search').value.trim(), status: $('report-status').value,
+    source: $('report-source').value, date_from: $('report-date-from').value, date_to: $('report-date-to').value,
+  };
+}
+function renderReportSettings() {
+  const settings = state.status?.reports;
+  if (!settings) return;
+  if (!$('report-capture').disabled) $('report-capture').checked = settings.capture_enabled;
+  $('report-capacity').textContent = `${settings.saved_count} / ${settings.capacity} records saved · ${settings.capture_enabled ? 'Capture on' : 'Capture off'}`;
+  $('report-save-pending').disabled = !state.connected || !state.status.pending.length;
+  const warning = settings.warning || (settings.at_capacity ? 'Evidence storage is full. Delete saved records before saving more.' : '');
+  $('report-warning').hidden = !warning; $('report-warning').textContent = warning;
+  reportSelectionLabel();
+}
+function reportSelectionLabel() {
+  $('report-selected-count').textContent = `${reportState.selected.size} selected`;
+  const currentCount = reportState.mode === 'pending' ? state.status?.pending.length || 0 : reportState.total;
+  $('report-export-open').disabled = !state.connected || (!currentCount && !reportState.selected.size);
+  $('report-export-open').querySelector('span').textContent = reportState.selected.size ? `Export selected (${reportState.selected.size})` : 'Export Excel';
+  const checks = reportState.rows.map(record => reportState.selected.has(record.id));
+  $('report-select-page').checked = checks.length > 0 && checks.every(Boolean);
+  $('report-select-page').indeterminate = checks.some(Boolean) && !checks.every(Boolean);
+}
+async function loadReports(force = false) {
+  if (!state.connected) return;
+  const request = ++reportState.request;
+  const query = new URLSearchParams({ ...reportFilters(), page: String(reportState.page) });
+  const data = await api(`/api/reports?${query}`);
+  if (request !== reportState.request) return;
+  reportState.total = data.total;
+  if (reportState.page > 1 && (reportState.page - 1) * data.page_size >= data.total) {
+    reportState.page = Math.max(1, Math.ceil(data.total / data.page_size)); return loadReports(true);
+  }
+  reportState.rows = data.records;
+  state.status.reports = data.settings;
+  renderReportSettings();
+  $('report-result-count').textContent = `${data.total} matching record${data.total === 1 ? '' : 's'} · UTC date filters`;
+  $('report-page-label').textContent = `Page ${reportState.page} of ${Math.max(1, Math.ceil(data.total / data.page_size))}`;
+  $('report-page-prev').disabled = reportState.page === 1;
+  $('report-page-next').disabled = reportState.page * data.page_size >= data.total;
+  const signature = JSON.stringify(data.records);
+  if (!force && signature === reportState.signature) return;
+  reportState.signature = signature;
+  const container = $('report-rows'); container.replaceChildren();
+  if (!data.records.length) {
+    const row = el('tr'), cell = el('td', 'No matching evidence. Capture a candidate, or reset your filters.', 'report-empty-row');
+    cell.colSpan = 7; row.append(cell); container.append(row); reportSelectionLabel(); return;
+  }
+  for (const record of data.records) {
+    const row = el('tr'), selection = el('td'), checkbox = el('input'); checkbox.type = 'checkbox';
+    checkbox.setAttribute('aria-label', `Select evidence ${record.id}`); checkbox.checked = reportState.selected.has(record.id);
+    checkbox.onchange = () => {
+      if (checkbox.checked && reportState.selected.size >= 100) { checkbox.checked = false; toast('Select up to 100 records per export.', true); return; }
+      if (checkbox.checked) reportState.selected.add(record.id); else reportState.selected.delete(record.id);
+      reportSelectionLabel();
+    };
+    selection.append(checkbox); row.append(selection);
+    const identity = el('td'); identity.append(el('strong', record.participant), el('small', new Date(record.captured_at).toLocaleString()),
+      el('small', record.saved ? 'Encrypted saved evidence' : 'Unsaved · expires with live queue')); row.append(identity);
+    const status = el('td'); status.append(el('span', reportOutcomeLabels[record.status], `outcome-badge ${record.status}`));
+    if (record.reviewer) status.append(el('small', record.reviewer)); row.append(status);
+    const score = el('td'); score.append(el('strong', record.score.toFixed(3)), el('small', `${record.source === 'image' ? 'Single image' : 'Camera track'} · ${record.samples} obs.`)); row.append(score);
+    for (const [dataUrl, label] of [[record.evidence, 'Probe'], [record.reference, 'Enrollment reference']]) {
+      const cell = el('td');
+      if (dataUrl) { const image = el('img'); image.src = `data:image/jpeg;base64,${dataUrl}`; image.alt = `${label} for ${record.participant}`; image.loading = 'lazy'; cell.append(image); }
+      else cell.append(el('small', 'Not retained'));
+      row.append(cell);
+    }
+    const actions = el('td'), wrapper = el('div', undefined, 'report-row-actions');
+    const details = button('Details & notes', 'image'); details.onclick = () => openReportDetail(record.id);
+    const remove = button('', 'trash', 'icon-button'); remove.setAttribute('aria-label', `Delete evidence ${record.id}`);
+    remove.onclick = () => { reportState.deleteId = record.id; modal('report-delete-dialog'); };
+    wrapper.append(details, remove); actions.append(wrapper); row.append(actions); container.append(row);
+  }
+  reportSelectionLabel();
+}
+async function reportTab(value) {
+  reportState.mode = value; reportState.page = 1; reportState.selected.clear(); reportState.signature = '';
+  $('report-tab-pending').setAttribute('aria-selected', String(value === 'pending'));
+  $('report-tab-history').setAttribute('aria-selected', String(value === 'history'));
+  $('reports-pending-panel').hidden = value !== 'pending'; $('reports-history-panel').hidden = value !== 'history';
+  await loadReports(true);
+}
+async function openReportDetail(id) {
+  try {
+    const record = await api(`/api/reports/${id}`); reportState.detailId = id;
+    $('report-detail-title').textContent = `${record.participant} · ${reportOutcomeLabels[record.status]}`;
+    const container = $('report-detail-images'); container.replaceChildren();
+    for (const [encoded, label] of [[record.evidence, 'Probe observation'], [record.reference, 'Enrollment reference']]) {
+      const figure = el('figure');
+      if (encoded) { const image = el('img'); image.src = `data:image/jpeg;base64,${encoded}`; image.alt = label; figure.append(image); }
+      else figure.append(el('div', 'No retained image', 'no-reference'));
+      figure.append(el('figcaption', label)); container.append(figure);
+    }
+    $('report-detail-metadata').replaceChildren();
+    for (const [label, value] of [['Captured (UTC)', record.captured_at], ['Cosine similarity', record.score.toFixed(3)],
+      ['Source / observations', `${record.source} / ${record.samples}`], ['Identity gap', record.gap === null ? 'N/A · one gallery identity' : record.gap.toFixed(3)]]) {
+      const cell = el('div', undefined, 'settings-cell'); cell.append(el('span', label), el('strong', value)); $('report-detail-metadata').append(cell);
+    }
+    $('report-reviewer').value = record.reviewer || ''; $('report-notes').value = record.notes || '';
+    $('report-detail-error').hidden = true; modal('report-detail-dialog');
+  } catch (error) { toast(error.message, true); loadReports().catch(() => {}); }
+}
+function openReportExport() {
+  const selected = reportState.selected.size;
+  $('report-export-scope').textContent = selected ? `Export ${selected} selected evidence record${selected === 1 ? '' : 's'}.` :
+    reportState.mode === 'pending' ? 'Export the current pending review queue.' : `Export all ${reportState.total} records matching the current filters.`;
+  $('report-export-error').hidden = true; modal('report-export-dialog');
+}
+$('report-export-open').onclick = openReportExport;
+$('report-tab-pending').onclick = () => reportTab('pending').catch(error => toast(error.message, true));
+$('report-tab-history').onclick = () => reportTab('history').catch(error => toast(error.message, true));
+$('report-capture').onchange = async () => {
+  const enabled = $('report-capture').checked; $('report-capture').disabled = true;
+  try {
+    await api('/api/reports/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ capture_enabled: enabled }) });
+    await refresh(); await loadReports(true);
+    toast(enabled ? 'New candidate images will be saved encrypted for reporting.' : 'Automatic evidence capture is off. Existing saved records remain until deleted.');
+  } catch (error) { $('report-capture').checked = !enabled; toast(error.message, true); }
+  finally { $('report-capture').disabled = false; renderReportSettings(); }
+};
+$('report-save-pending').onclick = async () => {
+  $('report-save-pending').disabled = true;
+  try { const result = await api('/api/reports/save-pending', { method: 'POST' }); await refresh(); await loadReports(true); toast(`${result.saved} new evidence record(s) saved encrypted.`); }
+  catch (error) { toast(error.message, true); } finally { renderReportSettings(); }
+};
+function filterReports() { reportState.page = 1; reportState.selected.clear(); loadReports(true).catch(error => toast(error.message, true)); }
+$('report-search').oninput = () => { clearTimeout(reportSearchTimer); reportSearchTimer = setTimeout(filterReports, 300); };
+for (const id of ['report-status', 'report-source', 'report-date-from', 'report-date-to']) $(id).onchange = filterReports;
+$('report-filters-clear').onclick = () => { for (const id of ['report-search', 'report-status', 'report-source', 'report-date-from', 'report-date-to']) $(id).value = ''; filterReports(); };
+$('report-page-prev').onclick = () => { reportState.page = Math.max(1, reportState.page - 1); loadReports(true).catch(error => toast(error.message, true)); };
+$('report-page-next').onclick = () => { reportState.page += 1; loadReports(true).catch(error => toast(error.message, true)); };
+$('report-select-page').onchange = () => {
+  const selected = $('report-select-page').checked;
+  for (const record of reportState.rows) {
+    if (selected && reportState.selected.size < 100) reportState.selected.add(record.id);
+    else if (!selected) reportState.selected.delete(record.id);
+  }
+  reportState.signature = ''; loadReports(true).catch(error => toast(error.message, true));
+};
+$('report-notes-save').onclick = async () => {
+  $('report-notes-save').disabled = true; $('report-detail-error').hidden = true;
+  try {
+    await api(`/api/reports/${reportState.detailId}/notes`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reviewer: $('report-reviewer').value, notes: $('report-notes').value }) });
+    closeModal('report-detail-dialog'); await refresh(); await loadReports(true); toast('Evidence and report notes saved encrypted.');
+  } catch (error) { $('report-detail-error').textContent = error.message; $('report-detail-error').hidden = false; }
+  finally { $('report-notes-save').disabled = false; }
+};
+$('report-delete-confirm').onclick = async () => {
+  $('report-delete-confirm').disabled = true;
+  try {
+    await api(`/api/reports/${reportState.deleteId}`, { method: 'DELETE' });
+    reportState.selected.delete(reportState.deleteId); closeModal('report-delete-dialog'); await refresh(); await loadReports(true); toast('Evidence deleted from report storage and the live queue.');
+  } catch (error) { toast(error.message, true); } finally { $('report-delete-confirm').disabled = false; }
+};
+$('report-export-confirm').onclick = async () => {
+  $('report-export-confirm').disabled = true; $('report-export-error').hidden = true;
+  const selected = Array.from(reportState.selected);
+  const body = { ...(selected.length ? { ids: selected } : reportFilters()), title: $('report-title').value.trim(), prepared_by: $('report-prepared-by').value.trim() };
+  try {
+    const blob = await api('/api/reports/export', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, true);
+    const url = URL.createObjectURL(blob), link = el('a'); link.href = url; link.download = `faceid-review-evidence-${new Date().toISOString().slice(0, 10)}.xlsx`;
+    document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    closeModal('report-export-dialog'); toast('Excel exported with embedded probe and enrollment images.');
+  } catch (error) { $('report-export-error').textContent = error.message; $('report-export-error').hidden = false; }
+  finally { $('report-export-confirm').disabled = false; }
+};
