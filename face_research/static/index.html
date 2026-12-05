@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Face Research · Laptop baseline</title><link rel="stylesheet" href="/style.css"><script src="/app.js" defer></script></head>
+<body><header><div class="brand">FR<span>RESEARCH WORKSPACE</span></div><span class="badge">LOCAL · CPU BASELINE</span></header>
+<main><section class="intro"><p class="eyebrow">PhD · AI face recognition</p><h1>From camera to<br>reviewable evidence.</h1>
+<p class="lead">A controlled research baseline for enrolled participants and open-set matching.</p></section>
+<div id="message" role="status">Open the private URL printed in your terminal to connect.</div>
+<section class="workspace"><div class="capture panel"><div class="panelhead"><h2>Camera workspace</h2><span id="state">OFFLINE</span></div>
+<div class="viewport"><video id="video" autoplay muted playsinline></video><canvas id="overlay"></canvas><div id="placeholder">Your camera preview appears here<br><small>Frames stay in memory. Recording is disabled.</small></div></div>
+<div class="controls"><button id="start" disabled>Start camera</button><button id="stop" class="secondary" disabled>Stop & clear session</button></div>
+<div class="metrics"><div><b id="faces">—</b><span>Faces in frame</span></div><div><b id="latency">—</b><span>Processing · ms</span></div><div><b id="p95">—</b><span>Rolling p95 · ms</span></div></div>
+<p class="note">Demo policy · cosine ≥ 0.45 · gap ≥ 0.06 · 3 usable observations. These thresholds are uncalibrated. Scores are similarities, not identity probabilities.</p></div>
+<aside><section class="panel"><div class="panelhead"><h2>Participant gallery</h2><span id="count">0 ENROLLED</span></div><p>Use research IDs. Enroll one consenting participant at a time in good light.</p>
+<label for="participant">Research ID</label><input id="participant" value="P001" pattern="P[0-9]{3,8}" maxlength="9" autocomplete="off">
+<label class="check"><input type="checkbox" id="consent">Participant consent has been recorded for this research use.</label>
+<button id="enroll" disabled>Enroll current participant</button><ul id="gallery"></ul></section>
+<section class="panel protocol"><p class="eyebrow">Experiment discipline</p><h2>Separate enrollment<br>from evaluation.</h2><p>Use different capture sessions for gallery and probes. Keep complete tracks together when splitting data.</p></section></aside></section>
+<section class="panel review"><div class="panelhead"><h2>Human review queue</h2><span>EXPIRES AFTER 2 MINUTES</span></div><p>Confirm only when you can independently verify the participant. A confirmation records a demonstrative alert.</p><div id="reviews"><p>No pending candidates.</p></div></section>
+<footer>v0.1 · Demonstrative prototype · Fairness, spoof resistance and NVIDIA performance require separate evaluation.</footer></main></body></html>

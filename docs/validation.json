@@ -1,0 +1,31 @@
+{
+  "date": "2026-12-05",
+  "python": "3.12.16",
+  "environment": "Linux CPU execution workspace, not the target laptop",
+  "automated_tests": {
+    "passed": 18,
+    "failed": 0,
+    "warnings": 2,
+    "warnings_detail": [
+      "Installed anyio pytest plugin uses a deprecated pytest alias",
+      "Installed Starlette TestClient warns about future httpx adapter changes"
+    ]
+  },
+  "syntax_checks": [
+    "Python compileall passed",
+    "node --check app.js passed"
+  ],
+  "real_model_checks": [
+    "Pinned lengths and SHA-256 digests verified",
+    "YuNet detects one face in transient upstream sample",
+    "SFace emits normalized 128-dimensional embedding",
+    "Blank frame produces no detections",
+    "Real-model dashboard HTML/JS/CSS routes and authenticated status passed"
+  ],
+  "not_verified": [
+    "Rendered browser layout and browser webcam integration",
+    "Target Windows/laptop installation and physical camera",
+    "NVIDIA inference",
+    "Research recognition accuracy, FPIR calibration, subgroup fairness or spoof resistance"
+  ]
+}

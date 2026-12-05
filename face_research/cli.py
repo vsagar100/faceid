@@ -1,0 +1,46 @@
+import argparse
+import json
+import platform
+import secrets
+from importlib.metadata import version
+from pathlib import Path
+import cv2
+import uvicorn
+from .models import download
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Local face recognition research baseline")
+    parser.add_argument("command", choices=["models", "doctor", "serve", "audit"])
+    parser.add_argument("--models", default="models", help="Model directory")
+    parser.add_argument("--data", default="data", help="Encrypted local data directory")
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    if args.command == "models":
+        download(args.models); print("Downloaded and verified YuNet and SFace."); return
+    if args.command == "doctor":
+        result = {"python": platform.python_version(), "os": platform.platform(),
+                  "opencv": cv2.__version__, "fastapi": version("fastapi"),
+                  "cuda_devices_visible_to_opencv": cv2.cuda.getCudaEnabledDeviceCount(),
+                  "active_runtime": "OpenCV CPU", "camera": "Browser permission requested when Start camera is clicked"}
+        print(json.dumps(result, indent=2)); return
+    from .storage import Store
+    from .vision import OpenCVEngine
+    engine = OpenCVEngine(args.models)
+    store = Store(Path(args.data), engine.model_id)
+    if args.command == "audit":
+        path = Path(args.data) / "audit.enc.jsonl"
+        if path.exists():
+            for line in path.read_bytes().splitlines():
+                print(store.cipher.decrypt(line).decode("utf-8"))
+        return
+    if not 1024 <= args.port <= 65535:
+        parser.error("Choose a port between 1024 and 65535")
+    from .app import create_app
+    token = secrets.token_urlsafe(32)
+    print(f"\nOpen this private local URL:\nhttp://127.0.0.1:{args.port}/#token={token}\n", flush=True)
+    uvicorn.run(create_app(engine, store, token), host="127.0.0.1", port=args.port, access_log=False)
+
+
+if __name__ == "__main__":
+    main()

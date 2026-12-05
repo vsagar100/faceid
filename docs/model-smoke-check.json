@@ -1,0 +1,20 @@
+{
+  "test": "Engineering smoke check, not a recognition accuracy benchmark",
+  "sample": "OpenCV 4.10.0 samples/data/lena.jpg; used transiently, not a research dataset or enrollment",
+  "faces_detected": 1,
+  "embedding_dimension": 128,
+  "embedding_norm": 1.0,
+  "blank_frame_faces": 0,
+  "runtime": "OpenCV CPU",
+  "opencv": "4.14.0",
+  "warmup": 1,
+  "iterations": 5,
+  "processing_ms": [
+    29.320805999986987,
+    22.860519000005297,
+    24.80375400000412,
+    25.6626549999055,
+    32.03045499981272
+  ],
+  "scope": "Execution environment only. Not the user laptop. No GPU or webcam hardware available."
+}
