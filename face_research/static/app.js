@@ -74,6 +74,7 @@ function controls() {
   $('stage-start').disabled = unavailable;
   $('stage-upload').disabled = unavailable;
   $('capture-stop').disabled = !state.running || state.busy;
+  $('capture-stop').hidden = state.mode !== 'camera' || !state.running;
   $('camera-select').disabled = state.busy;
   $('analyze-again').disabled = unavailable || !state.imageBlob;
   $('clear-capture').disabled = unavailable;

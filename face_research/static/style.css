@@ -25,3 +25,7 @@
 .command-item{font-size:13px}.command-item span{font-size:11px}.guide-callout p{font-size:12px}.guide-step h3{font-size:14px}
 .capture-stage.mirrored>canvas{transform:none}
 @media(max-width:760px){.assistant-state p{font-size:12px}.assistant-state h3{font-size:16px}.quality-checks li{font-size:11px}.quality-checks small{font-size:9px}.evidence-progress>div,.evidence-progress strong{font-size:10px}.assistant-panel .button{font-size:11px}.centered-hint{font-size:9px}.review-card-top small{font-size:9px}.review-data p{font-size:10px}.review-data small{font-size:9px}.review-actions .button{min-height:36px}.participant-card p{font-size:11px}.activity-row p{font-size:12px}.activity-row small,.activity-row time{font-size:10px}.empty-state h3{font-size:13px}.empty-state p{font-size:10px}}
+/* Image actions wrap as a group rather than widening a narrow workspace. */
+.capture-actions{flex-wrap:wrap}
+.capture-actions>div:first-child{flex:1;min-width:0;flex-wrap:wrap}
+.capture-actions>div:last-child{flex-shrink:0;margin-left:auto}
