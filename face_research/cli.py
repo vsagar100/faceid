@@ -29,13 +29,22 @@ def main():
         print(json.dumps(result, indent=2)); return
     from .storage import Store
     from .vision import OpenCVEngine
-    engine = OpenCVEngine(args.models)
-    store = Store(Path(args.data), engine.model_id)
+    from .telemetry import OperationalLog
+    from . import __version__
+    operations = OperationalLog(Path(args.data), __version__)
+    try:
+        engine = OpenCVEngine(args.models)
+        store = Store(Path(args.data), engine.model_id)
+    except Exception as error:
+        operations.emit('startup_failure', 'ERROR', error=error)
+        operations.close()
+        raise
     if args.command == "audit":
         path = Path(args.data) / "audit.enc.jsonl"
         if path.exists():
             for line in path.read_bytes().splitlines():
                 print(store.cipher.decrypt(line).decode("utf-8"))
+        operations.close()
         return
     if not 1024 <= args.port <= 65535:
         parser.error("Choose a port between 1024 and 65535")
@@ -47,8 +56,9 @@ def main():
         timer = threading.Timer(1.5, webbrowser.open, args=(url,))
         timer.daemon = True
         timer.start()
-    uvicorn.run(create_app(engine, store, token), host="127.0.0.1", port=args.port, access_log=False)
+    uvicorn.run(create_app(engine, store, token, operations=operations), host="127.0.0.1", port=args.port, access_log=False)
 
 
 if __name__ == "__main__":
     main()
+

@@ -17,7 +17,7 @@ class Policy:
     threshold: float = 0.45
     margin: float = 0.06
     min_samples: int = 3
-    version: str = "demo-uncalibrated-v1"
+    version: str = "cpu-multiview-temporal-v2-uncalibrated"
 
     def __post_init__(self):
         if not (-1 <= self.threshold <= 1 and 0 <= self.margin <= 2 and self.min_samples >= 1):
@@ -28,15 +28,26 @@ def identify(embedding, gallery, policy):
     if not gallery:
         return {"status": "empty_gallery", "participant": None, "score": None, "gap": None}
     query = unit(embedding)
-    scores = sorted(((key, float(np.clip(query @ unit(value), -1, 1)))
-                     for key, value in gallery.items()), key=lambda item: item[1], reverse=True)
-    key, score = scores[0]
+    scores = []
+    for key, value in gallery.items():
+        templates = np.asarray(value, dtype=np.float32)
+        if templates.ndim == 1:
+            templates = templates[None, :]
+        if templates.ndim != 2 or not len(templates):
+            raise ValueError('Invalid enrollment templates')
+        values = [float(np.clip(query @ unit(template), -1, 1)) for template in templates]
+        index = int(np.argmax(values))
+        scores.append((key, values[index], index))
+    scores.sort(key=lambda item: item[1], reverse=True)
+    key, score, view_index = scores[0]
     gap = score - scores[1][1] if len(scores) > 1 else None
-    status = "unknown"
+    status = 'unknown'
     if score >= policy.threshold:
-        status = "ambiguous" if gap is not None and gap < policy.margin else "candidate"
-    return {"status": status, "participant": key if status == "candidate" else None,
-            "score": score, "gap": gap}
+        status = 'ambiguous' if gap is not None and gap < policy.margin else 'candidate'
+    return {'status': status, 'participant': key if status == 'candidate' else None,
+            'score': score, 'gap': gap, 'nearest_id': key, 'view_index': view_index,
+            'ranking': [{'participant': identity, 'score': value} for identity, value, _ in scores[:3]]}
+
 
 
 def iou(a, b):
@@ -52,11 +63,16 @@ class Track:
     box: list
     last_seen: float
     vectors: deque = field(default_factory=lambda: deque(maxlen=12))
+    weights: deque = field(default_factory=lambda: deque(maxlen=12))
+    decisions: deque = field(default_factory=lambda: deque(maxlen=3))
     good_count: int = 0
     reviewed_or_queued: bool = False
 
     def template(self):
-        return unit(np.mean(self.vectors, axis=0))
+        vectors = np.asarray(list(self.vectors)[-8:])
+        quality = np.asarray(list(self.weights)[-8:] or [1.] * len(vectors))
+        recency = np.exp(np.linspace(-1, 0, len(vectors)))
+        return unit(np.average(vectors, axis=0, weights=quality * recency))
 
 
 class Tracker:
@@ -95,7 +111,9 @@ class Tracker:
             track.box = obs["box"]; track.last_seen = now
             if obs["embedding"] is not None:
                 track.vectors.append(unit(obs["embedding"])); track.good_count += 1
+                track.weights.append(max(0.1, min(1., float(obs.get("quality", {}).get("utility", 1.)))))
             # Reject the current poor frame even when earlier evidence was usable.
             result.append((obs, track))
         return result
+
 

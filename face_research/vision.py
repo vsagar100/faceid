@@ -26,26 +26,43 @@ class OpenCVEngine:
             return observations
         for face in faces:
             x, y, w, h = map(float, face[:4])
-            left = max(0, int(x)); top = max(0, int(y))
-            right = min(width, int(x + w)); bottom = min(height, int(y + h))
-            crop = image[top:bottom, left:right]
-            if crop.size == 0:
+            crop = image[max(0,int(y)):min(height,int(y+h)), max(0,int(x)):min(width,int(x+w))]
+            if not crop.size:
                 continue
-            gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+            reasons, warnings = [], []
+            clipped = x <= 1 or y <= 1 or x+w >= width-1 or y+h >= height-1
+            if clipped:
+                reasons.append('face_clipped')
+            if min(w, h) < 70:
+                reasons.append('face_too_small')
+            points = np.asarray(face[4:14], dtype=np.float32).reshape(5,2)
+            eye_span = float(np.linalg.norm(points[1]-points[0]))
+            pose_proxy = None
+            if eye_span < 8 or not np.isfinite(points).all():
+                reasons.append('alignment_unreliable')
+            else:
+                direction = (points[1]-points[0])/eye_span
+                pose_proxy = abs(float((points[2]-(points[0]+points[1])/2) @ direction))/eye_span
+                if pose_proxy > .35:
+                    warnings.append('side_pose')
+            aligned = self.recognizer.alignCrop(image, face)
+            gray = cv2.cvtColor(aligned, cv2.COLOR_BGR2GRAY)
+            gray = gray[12:-12,12:-12]
             blur = float(cv2.Laplacian(gray, cv2.CV_64F).var())
             brightness = float(gray.mean())
-            # Heuristic gates for the demo. They are not a trained face-quality model.
-            reasons = []
-            if min(w, h) < 70: reasons.append("face_too_small")
-            if blur < 40: reasons.append("blur")
-            if not 35 <= brightness <= 225: reasons.append("lighting")
-            vector = None
-            if not reasons:
-                aligned = self.recognizer.alignCrop(image, face)
-                vector = unit(self.recognizer.feature(aligned))
-            observations.append({"box": [x, y, w, h], "embedding": vector,
-                "quality": {"blur_variance": round(blur, 2), "brightness": round(brightness, 2),
-                            "reasons": reasons}})
+            if blur < 40:
+                reasons.append('blur')
+            if not 35 <= brightness <= 225:
+                reasons.append('lighting')
+            utility = float(np.clip(min(1,blur/150) * max(.2,1-abs(brightness-128)/128), .1, 1))
+            vector = None if reasons else unit(self.recognizer.feature(aligned))
+            observations.append({'box': [x,y,w,h], 'embedding': vector,
+                'quality': {'blur_variance': round(blur,2), 'brightness': round(brightness,2),
+                            'utility': round(utility,3), 'face_pixels': [round(w,1),round(h,1)],
+                            'detector_confidence': float(face[-1]), 'eye_span_pixels': round(eye_span,2),
+                            'pose_proxy': round(pose_proxy,3) if pose_proxy is not None else None,
+                            'dark_fraction': float(np.mean(gray<35)), 'bright_fraction': float(np.mean(gray>245)),
+                            'reasons': reasons, 'warnings': warnings}})
         return observations
 
 
@@ -77,3 +94,4 @@ def decode_jpeg(body):
     if image is None or image.shape[:2] != dimensions:
         raise ValueError("Cannot decode camera JPEG")
     return image
+

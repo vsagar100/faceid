@@ -1,18 +1,18 @@
 # FaceID Research Studio
 
-A complete local face-recognition research application: a responsive frontend, FastAPI backend, real YuNet/SFace inference, encrypted participant gallery and human review workflow. Version **0.3.0** is the laptop-first demonstrative baseline for the PhD project.
+A complete local face-recognition research application: a responsive frontend, FastAPI backend, real YuNet/SFace inference, encrypted participant gallery and human review workflow. Version **0.4.0** is the laptop-first demonstrative baseline for the PhD project.
 
 ## Start the whole application
 
-Install **64-bit Python 3.12** and Git, then run:
+Install **64-bit Python 3.11–3.13** (3.12 recommended) and Git, then run:
 
 ```powershell
 git clone --branch dev --single-branch https://github.com/vsagar100/faceid.git
 cd faceid
-py -3.12 run.py
+python run.py
 ```
 
-On Linux/macOS, use `python3.12 run.py`. On Windows you can also double-click `start.bat` after cloning.
+On Linux/macOS, use `python3 run.py`. On Windows you can also double-click `start.bat` after cloning.
 
 The launcher creates `.venv`, installs the pinned dependencies on first run, downloads and verifies the two model files (about 39 MB total), starts the backend and opens the connected frontend. Internet access is needed for initial installation/model download. Keep the terminal open while using the application; Ctrl+C stops the engine.
 
@@ -22,7 +22,7 @@ If the browser does not open, use the complete private URL printed in the termin
 
 ```powershell
 # Optional: choose a different port or suppress browser opening
-py -3.12 run.py --port 8767 --no-browser
+python run.py --port 8767 --no-browser
 ```
 
 ## What the interface includes
@@ -35,6 +35,7 @@ py -3.12 run.py --port 8767 --no-browser
 | Human review | Side-by-side probe/reference evidence, cosine score, observation source, expiry, confirm/reject/uncertain actions |
 | Participants | Searchable gallery, encrypted references and explicit deletion confirmation |
 | Reviews & reports | Synchronized live queue, encrypted opt-in evidence archive, UTC/source/outcome filters, reviewer notes and Excel export with embedded images |
+| Diagnostics & tests | Automatic operational logs, explicit encrypted test recording, all outcome types, original/annotated captures, integrity verification and evidence ZIP export |
 | Activity | Real session events, completed-review counts and metadata-only JSON export |
 | Quick actions | Ctrl/⌘ K command menu, keyboard navigation and contextual action availability |
 | Help and settings | Guided first test, connection recovery, actual runtime information and provisional policy details |
@@ -50,9 +51,17 @@ The interaction design uses familiar contextual controls, progressive disclosure
 5. Compare the new observation and enrollment reference. Confirm a demonstrative alert, reject the candidate or mark it uncertain.
 6. Open **Activity** to inspect real events or export session metadata. Open **Participants** to search or delete an enrollment.
 
-Stop pauses camera capture and clears the active tracking buffer. Pending review crops remain available for up to two minutes. **Clear capture** removes active and pending evidence; explicitly saved report records remain until deleted. Closing/reloading the page requests transient cleanup. Background cleanup handles abandoned evidence after expiry.
+Stop pauses camera capture and clears the active tracking buffer. Pending review crops remain available for up to two minutes. **Clear capture** removes active and pending evidence; explicitly saved report records remain until deleted. Closing/reloading the page releases the browser camera. Background cleanup expires abandoned transient evidence. Recorded tests continue until explicitly stopped or application shutdown.
 
 Image tests never masquerade as multi-frame evidence: every image analysis starts a fresh single-observation track. Reusing the same image validates functionality only; it cannot establish recognition accuracy. Browser-visible figures are measured processing/session values, not benchmark accuracy claims.
+
+## CPU reliability and recorded test evidence
+
+Version 0.4 adds up to five consented enrollment views per ID, quality/recency pooling, current-frame support, aligned-face quality checks and optional higher-detail camera processing. Existing compatible enrollments are preserved. Defaults remain uncalibrated; no measured accuracy gain is claimed.
+
+Application logs are automatic under `data/logs`. Use **Start recorded test** before reproducing misses to save encrypted metadata for every processed frame and sampled full-frame images, including no-face/unknown/rejected/error outcomes. Stop recording, then open **Diagnostics & tests** to inspect, verify and export. Gallery enrollment is frozen during recording. Protect the encryption key and decrypted exports.
+
+See [CPU reliability and evidence guide](docs/CPU_RELIABILITY_EVIDENCE.md) for exact paths, sampling/retention limits, security boundaries, upgrade steps and a controlled testing protocol.
 
 ## Review evidence and Excel reports
 
@@ -71,7 +80,7 @@ The Excel file is **not encrypted** and contains face images. Keep it within the
 ## What runs behind the interface
 
 - YuNet detection with five-landmark SFace alignment and 128-dimensional embeddings, on **OpenCV CPU**.
-- Geometry-based temporary tracking, an appearance consistency guard and a bounded 12-observation uniform-pooling buffer.
+- Geometry-based temporary tracking, an appearance consistency guard and quality/recency pooling of the last eight observations in a bounded 12-observation buffer.
 - Exact cosine gallery search with candidate, unknown, ambiguous, insufficient-evidence and empty-gallery states.
 - Versioned, encrypted participant templates, authorized reference thumbnails and encrypted audit events.
 - Input-size bounds, random per-run API access key, same-origin controls and loopback-only serving.
@@ -107,11 +116,11 @@ GitHub Actions runs Python checks and browser tests on pushes to `dev`. The **Ve
 
 ## Privacy and storage
 
-`data/` contains encrypted templates, encrypted 160×160 enrollment reference crops, optional encrypted report evidence, encrypted audit records and, by default, a local encryption key. The consent acknowledgement explicitly includes saving that reference crop. Ordinary camera frames/video are not recorded by the app. Temporary probe crops and decrypted templates exist in the matching process and authorized browser memory.
+`data/` contains encrypted templates, encrypted 160×160 enrollment reference crops, optional encrypted report/test evidence, encrypted audit records and rotating metadata-only application logs and, by default, a local encryption key. The consent acknowledgement explicitly includes saving that reference crop. Full-frame test images are retained only during an explicitly consented recorded test; continuous video is not recorded. Temporary probe crops and decrypted templates exist in the matching process and authorized browser memory.
 
 Fernet provides authenticated encryption at rest. The default key sits beside the encrypted files, so protection relies on OS-account/disk access controls; obtaining the entire folder or process memory defeats that separation. POSIX file permissions are applied where supported. A valid Fernet key can instead be supplied through `FACE_RESEARCH_KEY` before first enrollment, consistently on every subsequent run. Losing the key makes saved data unreadable. Key rotation is not implemented.
 
-Deleting a participant removes the active template, reference crop and transient evidence. Pseudonymous audit events remain; there is no automatic audit-retention or backup-purge policy. Do not publish `data/`, keys, face images or decrypted audit exports. The metadata-only export contains pseudonymous activity; its caption explains that it contains no images or embeddings.
+Deleting a participant removes its active templates, reference crops, associated reports, recorded tests containing its context/gallery snapshot and transient evidence. Pseudonymous audit events remain; there is no automatic audit-retention or backup-purge policy. Do not publish `data/`, keys, face images or decrypted audit exports. The metadata-only export contains pseudonymous activity; its caption explains that it contains no images or embeddings.
 
 The service binds to `127.0.0.1` for one local operator. Public hosting, multi-user role management and production transport/security hardening require additional work. Exact cosine search decrypts authorized vectors in RAM; encryption is distinct from differential privacy and does not search ordinary ciphertext.
 
@@ -137,3 +146,4 @@ The evaluator does not supply missing ground truth, calibrate a full streaming s
 Hardware diagnostics: `.venv\Scripts\python.exe -m face_research.cli doctor`. Authorized local audit inspection: `.venv\Scripts\python.exe -m face_research.cli audit`.
 
 Project alignment and remaining research work are in `docs/IMPLEMENTATION_STATUS.md`; model provenance/notices are in `docs/SOURCES.md` and `models/`. Original project manuscripts are unchanged.
+

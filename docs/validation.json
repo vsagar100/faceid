@@ -1,9 +1,9 @@
 {
-  "date": "2026-12-05",
+  "date": "2026-12-12",
   "python": "3.12.16",
   "environment": "Linux CPU execution workspace, not the target laptop",
   "automated_tests": {
-    "passed": 32,
+    "passed": 48,
     "failed": 0,
     "warnings": 2,
     "warnings_detail": [
@@ -23,14 +23,13 @@
     "Real-model dashboard HTML/JS/CSS routes and authenticated status passed"
   ],
   "not_verified": [
-    "Rendered browser layout and browser webcam integration",
     "Target Windows/laptop installation and physical camera",
     "NVIDIA inference",
     "Research recognition accuracy, FPIR calibration, subgroup fairness or spoof resistance"
   ],
-  "application_version": "0.3.0",
+  "application_version": "0.4.0",
   "browser_suite": {
-    "scenarios": 9,
+    "scenarios": 11,
     "runtime": "isolated Chromium plus real YuNet/SFace server",
     "result": "Check Verify application workflow for the matching commit; not inferred from API checks"
   },
@@ -41,5 +40,15 @@
     "Formula-like values remain literal text",
     "Filtered and selected exports reject expired/deleted missing items",
     "Opt-in/capacity behavior and participant evidence deletion"
+  ],
+  "reliability_checks": [
+    "Multiview cache/consent/cap and distinct identity gap",
+    "Recent weighted pooling and no stale identity reuse",
+    "All-outcome encrypted image/metadata retention and export without embeddings",
+    "Correlation IDs, no token/private fields in rotating operational logs",
+    "Quota and write-failure visibility while processing continues",
+    "Asset/chain/truncation/index/orphan detection",
+    "Interrupted restart recovery and consent/origin/token enforcement",
+    "Participant-linked evidence erasure"
   ]
 }

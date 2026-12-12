@@ -27,8 +27,8 @@ The supplied originals are unchanged. No source manuscript or measured research 
 
 | Objective | Implemented foundation | Remaining evidence and implementation |
 | --- | --- | --- |
-| O1: Robust recognition under environmental variation | Detection/alignment, fixed encoder, exact search, quality gates, bounded uniform pooling, unknown/ambiguous/insufficient-evidence handling | Recorded-video causal replay; E0 single frame and E1 best/uniform/quality pooling; stronger encoders; pose/occlusion assessment; strong tracking; diverse buffers; calibrated controller; held-out condition tests |
-| O2: Fairness and privacy | Consented pseudonymous enrollment, authenticated local access, encrypted templates/audit, active template deletion, no raw video persistence | Consented subgroup labels, group error/coverage/delay, measured bias mitigation, retention controls, centralized versus federated learning, participant-level differential privacy/accountant, attack protocol and held-out attack tests |
+| O1: Robust recognition under environmental variation | Detection/alignment, fixed encoder, exact search, quality gates, bounded quality/recency pooling and explicitly consented multi-view templates, unknown/ambiguous/insufficient-evidence handling | Recorded-video causal replay; E0 single frame and E1 best/uniform/quality pooling; stronger encoders; pose/occlusion assessment; strong tracking; diverse buffers; calibrated controller; held-out condition tests |
+| O2: Fairness and privacy | Consented pseudonymous enrollment, authenticated local access, encrypted templates/audit, active template deletion, opt-in encrypted sampled frame evidence | Consented subgroup labels, group error/coverage/delay, measured bias mitigation, retention controls, centralized versus federated learning, participant-level differential privacy/accountant, attack protocol and held-out attack tests |
 | O3: Practical effectiveness | Candidate queue, confirm/reject/uncertain review, recorded reviewer time and decision, provisional deduplication per temporary track | Independent ground truth, multi-frame review evidence, camera-hour exposure accounting, passage deduplication, reviewer study, workload and time-to-decision comparison |
 
 These foundations do not establish full completion of any PhD objective. Fairness analysis is not bias mitigation, encryption is not differential privacy, and a technical demonstration does not measure population crime reduction.
@@ -37,14 +37,14 @@ These foundations do not establish full completion of any PhD objective. Fairnes
 
 YuNet/SFace/OpenCV provide a low-dependency, licensed CPU starting point for the laptop camera. This is an engineering substitute for the manuscript's initially suggested exported ONNX Runtime reference, and does not select the final research encoder. The exact model revision and SHA-256 digests are pinned. SFace's embeddings are incompatible with unrelated ArcFace/AdaFace/EdgeFace embeddings even when dimensions happen to agree. A future encoder gets its own gallery and calibration.
 
-The baseline buffer holds 12 normalized observations and uniformly averages them. The proposed diverse retention and streaming controller are not implemented or claimed as novel here. Geometry selects track associations; abrupt incompatible embeddings start a new buffer without using nominated gallery identities to merge tracks. This simple guard is an engineering precaution pending tracking experiments.
+The buffer holds 12 normalized observations; v0.4 combines the last eight with bounded quality and recency weights, with separate current-frame support. Explicitly consented views are retained separately per identity. The proposed diverse retention and streaming controller are not implemented or claimed as novel here. Geometry selects track associations; abrupt incompatible embeddings start a new buffer without using nominated gallery identities to merge tracks. This simple guard is an engineering precaution pending tracking experiments.
 
 ## Next milestones and exit evidence
 
 | Milestone | Work | Exit evidence |
 | --- | --- | --- |
 | Laptop acceptance | Run setup/doctor and first consenting capture on the actual OS, CPU, RAM and integrated camera | Camera feasibility, actual processing distributions, face size and failure notes |
-| Reproducible baseline | Add timestamped recorded-video input, frozen manifests, passage annotations, E0/E1 comparison and complete causal-policy calibration | Traceable development curves, TPIR/FPIR with complete passage denominators |
+| Reproducible baseline | Add timestamped recorded-video replay input, frozen manifests, passage annotations, E0/E1 comparison and complete causal-policy calibration | Traceable development curves, TPIR/FPIR with complete passage denominators |
 | Research controller | Compare best frame, uniform pool, quality pool and diversity retention; add track-consistency and ambiguity state | Development ablations with compatible fixed encoders and matched budgets |
 | Stronger models and NVIDIA | Select GPU from measured memory/workload, implement ONNX Runtime CUDA or TensorRT adapter, separate compatible galleries | Native/export parity, numerical drift checks, recalibration and sustained profiling |
 | Responsible-AI experiments | Group mitigation, federated/private training and presentation-attack work packages | Measured utility/coverage/privacy/attack records |
@@ -62,3 +62,8 @@ NVIDIA purchase/model selection is deliberately deferred until the laptop worklo
 ## Inputs needed for later evidence gates
 
 Laptop OS/CPU/RAM, camera feasibility, approved consent/recruitment arrangements, expected gallery size and streams, primary FPIR operating point, maximum decision delay, compute budget and institutional protocol. These do not block the code foundation; final acceptance criteria and experiment design depend on them.
+
+
+## v0.4 evidence foundation
+
+Automatic rotating operational logs and explicit encrypted recorded tests now retain all processed-outcome metadata and sampled original/annotated JPEGs, with source/model/policy/gallery provenance, local chain/hash verification and portal export. This supplies a traceable capture foundation; causal replay, independent passage annotations and research claims remain open. See [CPU reliability and evidence guide](CPU_RELIABILITY_EVIDENCE.md).

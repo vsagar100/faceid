@@ -84,23 +84,25 @@ function controls() {
   $('capture-primary').replaceChildren(icon(state.mode === 'camera' ? 'camera' : 'image'),
     el('span', state.busy ? 'Working…' : state.mode === 'camera' ? 'Start camera' : 'Choose image'));
   $('analyze-again').hidden = state.mode !== 'image' || !state.imageBlob;
-  $('enroll-open').disabled = unavailable || !state.status?.readiness?.ready;
+  $('enroll-open').disabled = unavailable || !state.status?.readiness?.ready || !!state.status?.experiment?.active;
+  $('enroll-add-view').disabled = $('enroll-open').disabled || !state.status?.participants?.length;
   $('export-button').disabled = unavailable;
 }
 function setBusy(value) { state.busy = value; controls(); }
 function view(name) {
   state.view = name;
-  for (const value of ['workspace', 'participants', 'reports', 'activity']) {
+  for (const value of ['workspace', 'participants', 'reports', 'diagnostics', 'activity']) {
     $(`view-${value}`).hidden = value !== name;
     const nav = document.querySelector(`[data-view="${value}"]`);
     nav.classList.toggle('active', value === name);
     if (value === name) nav.setAttribute('aria-current', 'page'); else nav.removeAttribute('aria-current');
   }
-  $('breadcrumb-page').textContent = name === 'reports' ? 'Reviews & reports' : name[0].toUpperCase() + name.slice(1);
+  $('breadcrumb-page').textContent = name === 'diagnostics' ? 'Diagnostics & tests' : name === 'reports' ? 'Reviews & reports' : name[0].toUpperCase() + name.slice(1);
   $('main').focus({ preventScroll: true });
   window.scrollTo({ top: 0, behavior: 'instant' });
   if (name === 'participants') renderParticipants(true);
   if (name === 'activity') renderActivity(true);
+  if (name === 'diagnostics') loadDiagnostics().catch(error => toast(error.message,true));
   if (name === 'reports') loadReports().catch(error => toast(error.message, true));
 }
 function drawLatency(values) {
@@ -151,8 +153,8 @@ function renderAssistant() {
   const reasons = face?.quality?.reasons || [];
   qualityCheck('face', faces.length === 1, faces.length === 1 ? 'Clear' : `${faces.length} faces`, waiting);
   qualityCheck('lighting', !!face && !reasons.includes('lighting'), !face ? 'One face first' : reasons.includes('lighting') ? 'Adjust light' : 'Balanced', waiting);
-  qualityCheck('detail', !!face && !reasons.includes('blur') && !reasons.includes('face_too_small'),
-    !face ? 'One face first' : reasons.includes('blur') ? 'Hold still' : reasons.includes('face_too_small') ? 'Move closer' : 'Usable', waiting);
+  qualityCheck('detail', !!face && !reasons.includes('blur') && !reasons.includes('face_too_small') && !reasons.includes('face_clipped') && !reasons.includes('alignment_unreliable'),
+    !face ? 'One face first' : reasons.includes('face_clipped') ? 'Adjust framing' : reasons.includes('alignment_unreliable') ? 'Turn toward camera' : reasons.includes('blur') ? 'Hold still' : reasons.includes('face_too_small') ? 'Move closer' : 'Usable', waiting);
   $('observation-count').textContent = `${samples} / ${needed}`;
   $('evidence-progress').max = needed; $('evidence-progress').value = samples;
   let title = state.mode === 'image' ? 'Choose a research image' : 'Start with a clear view';
@@ -164,6 +166,8 @@ function renderAssistant() {
   } else if (face && reasons.length) {
     title = reasons.includes('lighting') ? 'A little more balanced light' : reasons.includes('blur') ? 'Let’s sharpen the view' : 'Bring the face a little closer';
     description = reasons.includes('lighting') ? 'Use softer light from the front. Avoid a bright window behind the participant.' : reasons.includes('blur') ? 'Hold still or choose a sharper image. A clearer observation helps the recognition process.' : 'The face needs more visible detail. Move closer to the camera or choose a higher-detail image.';
+    if (reasons.includes('face_clipped')) { title = 'Keep the whole face inside the frame'; description = 'Include the forehead and chin. Move back slightly or adjust the camera height before recognition.'; }
+    if (reasons.includes('alignment_unreliable')) { title = 'A clearer view of the landmarks'; description = 'Turn slightly toward the camera so the eyes and nose can be aligned reliably.'; }
     step = 'STEP 02 / 03';
   } else if (readiness?.ready) {
     title = face?.status === 'candidate' ? 'A candidate is ready for review' : face?.status === 'unknown' ? 'No acceptable gallery match' : face?.status === 'ambiguous' ? 'The evidence is ambiguous' : 'Ready for your next step';
@@ -193,7 +197,7 @@ function renderObservations() {
       : `Cosine ${face.score.toFixed(3)} · ${face.samples} observation${face.samples === 1 ? '' : 's'}`;
     card.append(el('p', measured));
     const reasons = face.quality.reasons;
-    if (reasons.length) card.append(el('p', reasons.map(reason => ({ blur: 'Image blur', lighting: 'Lighting', face_too_small: 'Small face' }[reason] || reason)).join(' · ')));
+    if (reasons.length) card.append(el('p', reasons.map(reason => ({ blur: 'Image blur', lighting: 'Lighting', face_too_small: 'Small face', face_clipped: 'Face partly outside frame', alignment_unreliable: 'Unreliable landmarks' }[reason] || reason)).join(' · ')));
     $('observations').append(card);
   }
 }
@@ -241,7 +245,7 @@ function renderParticipants(force = false) {
     const remove = button('', 'trash', 'icon-button'); remove.setAttribute('aria-label', `Delete ${record.id}`);
     remove.onclick = () => { state.deleteId = record.id; $('delete-heading').textContent = `Delete ${record.id}?`; modal('delete-dialog'); };
     const label = el('span', undefined, 'label'); label.append(icon('lock'), document.createTextNode('ENCRYPTED · CONSENT RECORDED'));
-    card.append(remove, el('h3', record.id), el('p', `${date(record.enrolled_at)} · ${record.source === 'image' ? 'Image enrollment' : 'Camera enrollment'}`), label);
+    card.append(remove, el('h3', record.id), el('p', `${date(record.enrolled_at)} · ${record.view_count || 1} view(s) · ${record.source === 'image' ? 'Image enrollment' : 'Camera enrollment'}`), label);
     container.append(card);
   }
 }
@@ -330,6 +334,8 @@ async function refresh() {
     const data = await api('/api/status'); state.status = data; setConnection(true);
     sessionStorage.setItem('faceid.session', state.token);
     renderMetrics(); renderAssistant(); renderParticipants(); renderReviews(); renderActivity(); renderSettings();
+    renderTestStatus();
+    if (state.view === 'diagnostics') loadDiagnostics().catch(error => toast(error.message,true));
     renderReportSettings();
     if (state.view === 'reports') loadReports().catch(error => toast(error.message, true));
     return data;
@@ -355,7 +361,7 @@ async function stopCapture({ clear = false, keepImage = false } = {}) {
   if (!keepImage) { disposePreview(); clearCanvas(); $('stage-empty').hidden = false; }
   $('capture-badge').classList.remove('is-live'); $('capture-badge').replaceChildren(el('span', undefined, 'status-dot'), document.createTextNode('No camera active'));
   $('source-indicator').className = 'pill neutral'; $('source-indicator').replaceChildren(el('span', undefined, 'status-dot offline'), document.createTextNode('Standby'));
-  $('stage-caption').textContent = 'Camera frames are never recorded.';
+  $('stage-caption').textContent = 'Captured images are retained only when evidence recording is enabled.';
   if (state.connected) await api(clear ? '/api/reset' : '/api/capture/stop', { method: 'POST' });
   if (clear) $('reviews').replaceChildren();
   capture.width = capture.height = 0;
@@ -392,7 +398,7 @@ async function startCamera() {
     if (state.mode !== 'camera') { setBusy(false); await mode('camera'); setBusy(true); }
     await stopCapture();
     const cameraId = $('camera-select').value;
-    state.stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, ...(cameraId ? { deviceId: { exact: cameraId } } : {}) }, audio: false });
+    state.stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: $('capture-resolution').value === '1280' ? 1280 : 640 }, height: { ideal: $('capture-resolution').value === '1280' ? 720 : 480 }, ...(cameraId ? { deviceId: { exact: cameraId } } : {}) }, audio: false });
     $('video').srcObject = state.stream; $('video').hidden = false; await $('video').play();
     state.running = true; state.epoch += 1;
     state.stream.getVideoTracks().forEach(track => track.addEventListener('ended', () => {
@@ -401,7 +407,7 @@ async function startCamera() {
     $('stage-empty').hidden = true; $('banner').hidden = true;
     $('capture-badge').classList.add('is-live'); $('capture-badge').replaceChildren(el('span', undefined, 'status-dot'), document.createTextNode('Camera live'));
     $('source-indicator').className = 'pill live'; $('source-indicator').replaceChildren(el('span', undefined, 'status-dot'), document.createTextNode('Live camera'));
-    $('stage-caption').textContent = 'Live capture · frames stay in memory';
+    $('stage-caption').textContent = 'Live capture · check the recording indicator above';
     await cameras(); setBusy(false); tick(state.epoch);
   } catch (error) {
     if (state.stream) state.stream.getTracks().forEach(track => track.stop());
@@ -416,12 +422,13 @@ async function tick(epoch) {
   try {
     const video = $('video');
     if (video.readyState < 2) { state.timer = setTimeout(() => tick(epoch), 150); return; }
-    const ratio = Math.min(1, 640 / video.videoWidth, 480 / video.videoHeight);
+    const detailed = $('capture-resolution').value === '1280';
+    const ratio = Math.min(1, (detailed ? 1280 : 640) / video.videoWidth, (detailed ? 720 : 480) / video.videoHeight);
     capture.width = Math.round(video.videoWidth * ratio); capture.height = Math.round(video.videoHeight * ratio);
     capture.getContext('2d').drawImage(video, 0, 0, capture.width, capture.height);
     const jpeg = await new Promise(resolve => capture.toBlob(resolve, 'image/jpeg', .88));
     if (!state.running || epoch !== state.epoch || !jpeg) return;
-    state.framePromise = api('/api/frame', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: jpeg });
+    state.framePromise = api('/api/frame', { method: 'POST', headers: { 'Content-Type': 'image/jpeg', 'X-Capture-UTC': new Date().toISOString() }, body: jpeg });
     const result = await state.framePromise; state.framePromise = null;
     if (state.running && epoch === state.epoch) paint(result);
   } catch (error) {
@@ -456,7 +463,7 @@ async function loadImage(file) {
 }
 async function analyzeImage() {
   if (!state.imageBlob) return;
-  const result = await api('/api/image', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: state.imageBlob });
+  const result = await api('/api/image', { method: 'POST', headers: { 'Content-Type': 'image/jpeg', 'X-Capture-UTC': new Date().toISOString() }, body: state.imageBlob });
   paint(result); await refresh();
 }
 function nextId() {
@@ -466,12 +473,14 @@ function nextId() {
 }
 function validateEnrollment() {
   const id = $('participant-id').value.trim(), valid = /^P[0-9]{3,8}$/.test(id), exists = state.status?.participants.includes(id);
-  $('enroll-submit').disabled = !valid || exists || !$('consent').checked || state.busy;
-  $('participant-validation').textContent = exists ? 'This ID is already enrolled. Choose another ID.' : 'P followed by 3–8 digits, for example P001.';
+  const adding = $('enroll-mode').value === 'add_view';
+  $('enroll-submit').disabled = !valid || (adding ? !exists : exists) || !$('consent').checked || state.busy || !!state.status?.experiment?.active;
+  $('participant-validation').textContent = adding ? 'Use an existing ID and a separate capture of the same person. Up to five views.' : exists ? 'This ID is already enrolled. Choose another ID.' : 'P followed by 3–8 digits, for example P001.';
 }
-function openEnrollment() {
+function openEnrollment(action = 'new') {
   if (!state.status?.readiness.ready) { toast('Capture one usable face before enrolling.', true); return; }
-  $('participant-id').value = nextId(); $('consent').checked = false; $('enroll-error').hidden = true;
+  const adding = action === 'add_view'; $('enroll-mode').value = adding ? 'add_view' : 'new';
+  $('participant-id').value = adding ? state.status.participants[0] || '' : nextId(); $('consent').checked = false; $('enroll-error').hidden = true;
   validateEnrollment(); modal('enroll-dialog');
 }
 async function enroll() {
@@ -479,7 +488,7 @@ async function enroll() {
   const participant = $('participant-id').value.trim(); setBusy(true); validateEnrollment();
   try {
     if (state.framePromise) await state.framePromise;
-    await api('/api/enroll', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ participant, consent: $('consent').checked }) });
+    await api('/api/enroll', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ participant, consent: $('consent').checked, mode: $('enroll-mode').value, view_label: $('enroll-view-label').value }) });
     closeModal('enroll-dialog'); await stopCapture(); await refresh();
     toast(`${participant} saved. Use a separate capture to test recognition.`);
   } catch (error) { $('enroll-error').textContent = error.message; $('enroll-error').hidden = false; }
@@ -503,6 +512,7 @@ function commands() {
     { text: 'Open participant gallery', icon: 'users', hint: 'Navigate', run: () => view('participants') },
     { text: 'Review candidate matches', icon: 'shield', hint: 'Review', run: reviewQueue },
     { text: 'Reviews, evidence and Excel reports', icon: 'shield', hint: 'Report', run: () => view('reports') },
+    { text: 'Diagnostics and recorded tests', icon: 'terminal', hint: 'Evidence', run: () => view('diagnostics') },
     { text: 'Show session activity', icon: 'activity', hint: 'Navigate', run: () => view('activity') },
     { text: 'Engine and policy settings', icon: 'settings', hint: 'Details', run: () => modal('settings-dialog') },
     { text: 'Getting started', icon: 'help', hint: 'Guide', run: () => modal('help-dialog') },
@@ -582,7 +592,7 @@ window.addEventListener('pagehide', () => {
   state.running = false; clearTimeout(state.timer);
   if (state.stream) state.stream.getTracks().forEach(track => track.stop());
   if (state.imageURL) URL.revokeObjectURL(state.imageURL);
-  if (state.token) fetch('/api/reset', { method: 'POST', headers: { 'X-Research-Token': state.token }, keepalive: true }).catch(() => {});
+  // Closing a browser page releases the camera; it must not erase durable experiment evidence.
 });
 setInterval(() => { if (state.connected && !state.busy && !document.hidden) refresh().catch(error => { banner(error.message); }); }, 2000);
 renderMetrics(); renderAssistant(); renderParticipants(true); renderReviews(true); renderActivity(true); controls();
@@ -764,3 +774,143 @@ $('report-export-confirm').onclick = async () => {
   } catch (error) { $('report-export-error').textContent = error.message; $('report-export-error').hidden = false; }
   finally { $('report-export-confirm').disabled = false; }
 };
+
+
+$('enroll-add-view').onclick = () => openEnrollment('add_view');
+$('enroll-mode').onchange = () => { $('participant-id').value = $('enroll-mode').value === 'add_view' ? state.status.participants[0] || '' : nextId(); validateEnrollment(); };
+
+const testState = { id: null, page: 1, sessions: [], signature: '', urls: [] };
+function renderTestStatus() {
+  const active = state.status?.experiment?.active;
+  const warning = state.status?.experiment?.warning;
+  const logFailure = state.status?.diagnostics?.healthy === false;
+  $('test-status').textContent = warning || (logFailure ? 'Application logging failed. Check Diagnostics and disk space.' : active ?
+    `Recording · ${active.label} · ${active.frames} observations · ${active.snapshots} capture pairs` :
+    'Application logs are automatic. Captured test evidence is not recording.');
+  $('test-dot').classList.toggle('offline', !active);
+  $('nav-recording').hidden = !active && !warning && !logFailure;
+  $('nav-recording').textContent = warning || logFailure ? '!' : 'REC';
+  $('test-start-open').hidden = !!active;
+  $('test-start-open').disabled = !state.connected;
+  $('test-stop').hidden = !active;
+  $('diagnostics-start').disabled = !!active || !state.connected;
+  $('diagnostics-stop').hidden = !active;
+  controls();
+}
+function openTestSetup() {
+  $('test-start-error').hidden = true;
+  $('test-consent').checked = false;
+  validateTestSetup(); modal('test-start-dialog');
+}
+function validateTestSetup() {
+  $('test-start-confirm').disabled = !$('test-label').value.trim() || !$('test-consent').checked;
+}
+async function downloadBinary(path, name) {
+  const blob = await api(path, {}, true), url = URL.createObjectURL(blob), link = el('a');
+  link.href = url; link.download = name; document.body.append(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+async function loadDiagnostics() {
+  const data = await api('/api/diagnostics');
+  testState.sessions = data.sessions;
+  $('logs-health').textContent = data.logging.healthy ? 'Application logging is healthy' : 'Application logging failed — check disk space and permissions';
+  $('operations-log').textContent = data.recent_logs.map(value => JSON.stringify(value)).join('\n');
+  const signature = JSON.stringify(data.sessions);
+  if (signature !== testState.signature) {
+    testState.signature = signature;
+    const container = $('test-sessions'); container.replaceChildren();
+    if (!data.sessions.length) container.append(el('p', 'No recorded tests yet. Start a test before reproducing a difficult capture.', 'footnote'));
+    for (const item of data.sessions) {
+      const row = el('div', undefined, 'test-session-row');
+      const info = el('div'); info.append(el('strong', item.label), el('p', `${item.status} · ${item.frames} observations · ${item.snapshots} capture pairs · ${item.started_at}`, 'footnote'));
+      const open = button('View captures', 'image');
+      open.onclick = () => { testState.id = item.id; testState.page = 1; $('test-verification').textContent = ''; loadTestFrames().catch(error => toast(error.message,true)); };
+      row.append(info, open); container.append(row);
+    }
+    if (testState.id) await loadTestFrames();
+  }
+}
+async function loadTestFrames() {
+  const id = testState.id;
+  if (!id) return;
+  const data = await api(`/api/experiments/${id}/frames?page=${testState.page}`);
+  if (testState.id !== id) return;
+  $('test-evidence-panel').hidden = false;
+  $('test-evidence-title').textContent = data.session.label;
+  const context = data.session.context;
+  $('test-evidence-context').textContent = `${data.session.status} · ${context.pose} / ${context.lighting} / ${context.occlusion} · ${context.distance_m ?? 'unspecified'} metres · ${data.session.frames} observations`;
+  $('test-download').disabled = data.session.status === 'recording';
+  const container = $('test-frames'); container.replaceChildren();
+  if (!data.frames.length) container.append(el('p', 'No captured images on this page. Return to Workspace and process a camera frame or image while recording.', 'footnote'));
+  for (const frame of data.frames) {
+    const card = el('article', undefined, 'test-frame-card');
+    const outcome = frame.error_type || (frame.faces.length ? frame.faces.map(face => face.status).join(', ') : 'no_face');
+    card.append(el('strong', outcome), el('p', frame.recorded_at, 'footnote'), el('code', frame.frame_id.slice(0,12)));
+    const open = button('View original & annotated', 'image');
+    open.onclick = () => openTestFrame(id, frame).catch(error => toast(error.message, true));
+    card.append(open); container.append(card);
+  }
+  $('test-frames-page').textContent = `Page ${testState.page} · ${data.total_snapshots} captured pairs`;
+  $('test-frames-prev').disabled = testState.page <= 1;
+  $('test-frames-next').disabled = testState.page * data.page_size >= data.total_snapshots;
+}
+async function openTestFrame(id, frame) {
+  clearTestImages();
+  const container = $('test-frame-images'); container.replaceChildren();
+  for (const [kind, caption] of [['original','Original captured JPEG'], ['annotated','Pipeline annotation']]) {
+    const blob = await api(`/api/experiments/${id}/frames/${frame.frame_id}/${kind}`, {}, true);
+    const url = URL.createObjectURL(blob); testState.urls.push(url);
+    const figure = el('figure'), image = el('img'); image.src = url; image.alt = caption;
+    figure.append(image, el('figcaption', caption)); container.append(figure);
+  }
+  $('test-frame-metadata').textContent = JSON.stringify(frame, null, 2); modal('test-frame-dialog');
+}
+function clearTestImages() { for (const url of testState.urls) URL.revokeObjectURL(url); testState.urls = []; }
+$('test-frame-dialog').addEventListener('close', clearTestImages);
+$('test-start-open').onclick = openTestSetup;
+$('diagnostics-start').onclick = openTestSetup;
+$('test-label').oninput = validateTestSetup;
+$('test-consent').onchange = validateTestSetup;
+$('test-start-confirm').onclick = async () => {
+  $('test-start-confirm').disabled = true; $('test-start-error').hidden = true;
+  const body = { label: $('test-label').value.trim(), consent: $('test-consent').checked,
+    participants: $('test-participants').value.split(/[\s,]+/).filter(Boolean), pose: $('test-pose').value,
+    lighting: $('test-lighting').value, occlusion: $('test-occlusion').value,
+    distance_m: $('test-distance').value ? Number($('test-distance').value) : null, camera_label: $('test-camera-label').value.trim() };
+  try {
+    const item = await api('/api/experiments/start', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    testState.id = item.id; testState.page = 1;
+    closeModal('test-start-dialog'); await refresh(); toast('Encrypted test recording started. Reproduce both successful and difficult captures.');
+  } catch (error) { $('test-start-error').textContent = error.message; $('test-start-error').hidden = false; }
+  finally { validateTestSetup(); }
+};
+$('test-stop').onclick = async () => {
+  $('test-stop').disabled = true;
+  try { await api('/api/experiments/stop',{method:'POST'}); await refresh(); toast('Recorded test stopped and retained. View it in Diagnostics & tests.'); }
+  catch (error) { toast(error.message,true); }
+  finally { $('test-stop').disabled = false; }
+};
+$('logs-download').onclick = () => downloadBinary('/api/diagnostics/logs','faceid-application-logs.zip').catch(error => toast(error.message,true));
+$('test-verify').onclick = async () => {
+  $('test-verify').disabled = true;
+  try { const result = await api(`/api/experiments/${testState.id}/verify`,{method:'POST'}); $('test-verification').textContent = `Verified ${result.frames} observations and ${result.snapshots} captured pairs. ${result.scope}`; }
+  catch (error) { $('test-verification').textContent = error.message; toast(error.message,true); }
+  finally { $('test-verify').disabled = false; }
+};
+$('test-download').onclick = async () => {
+  $('test-download').disabled = true;
+  try { await downloadBinary(`/api/experiments/${testState.id}/export`,`faceid-test-${testState.id}.zip`); toast('Evidence exported decrypted. Protect the ZIP under your study consent.'); }
+  catch (error) { toast(error.message,true); }
+  finally { $('test-download').disabled = false; }
+};
+$('test-delete-open').onclick = () => modal('test-delete-dialog');
+$('test-delete-confirm').onclick = async () => {
+  $('test-delete-confirm').disabled = true;
+  try { await api(`/api/experiments/${testState.id}`,{method:'DELETE'}); testState.id = null; $('test-evidence-panel').hidden = true; closeModal('test-delete-dialog'); await refresh(); await loadDiagnostics(); toast('Recorded test deleted from local storage.'); }
+  catch (error) { toast(error.message,true); }
+  finally { $('test-delete-confirm').disabled = false; }
+};
+$('test-frames-prev').onclick = () => { testState.page = Math.max(1,testState.page-1); loadTestFrames().catch(error => toast(error.message,true)); };
+$('test-frames-next').onclick = () => { testState.page += 1; loadTestFrames().catch(error => toast(error.message,true)); };
+
+$('diagnostics-stop').onclick = () => $('test-stop').click();

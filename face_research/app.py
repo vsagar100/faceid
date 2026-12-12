@@ -5,6 +5,8 @@ import platform
 import secrets
 import time
 import uuid
+import hashlib
+from datetime import datetime
 from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -23,6 +25,8 @@ from . import __version__
 from .core import Policy, Tracker, identify
 from .storage import utcnow
 from .vision import decode_jpeg
+from .telemetry import OperationalLog
+from .experiments import provenance
 from .evidence import ArchiveFull, OUTCOMES, filter_records
 
 STATIC = Path(__file__).parent / 'static'
@@ -32,6 +36,8 @@ class Enrollment(BaseModel):
     model_config = ConfigDict(extra='forbid')
     participant: str = Field(pattern=r'^P[0-9]{3,8}$')
     consent: StrictBool
+    mode: str = Field(default='new', pattern=r'^(new|add_view)$')
+    view_label: str = Field(default='frontal', pattern=r'^(frontal|left|right|up|down)$')
 
 
 class Review(BaseModel):
@@ -62,6 +68,19 @@ class ReportExport(BaseModel):
     prepared_by: str = Field(default='', max_length=80)
 
 
+class RecordedTest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    label: str = Field(min_length=1, max_length=100)
+    consent: StrictBool
+    participants: list[str] = Field(default_factory=list, max_length=10)
+    pose: str = Field(default='unspecified', max_length=50)
+    lighting: str = Field(default='unspecified', max_length=50)
+    occlusion: str = Field(default='unspecified', max_length=50)
+    distance_m: float | None = Field(default=None, gt=0, le=100)
+    camera_label: str = Field(default='', max_length=80)
+    notes: str = Field(default='', max_length=500)
+
+
 def face_reference(image, box):
     x, y, width, height = map(int, box)
     crop = image[max(0, y):min(image.shape[0], y + height), max(0, x):min(image.shape[1], x + width)]
@@ -72,8 +91,11 @@ def face_reference(image, box):
 
 
 class Session:
-    def __init__(self, engine, store, policy):
+    def __init__(self, engine, store, policy, operations):
         self.engine, self.store, self.policy = engine, store, policy
+        self.operations = operations
+        self.config = provenance(engine, policy, __version__)
+        self.operations.emit("application_startup", config_hash=self.config["source_sha256"])
         self.lock = Lock()
         self.pending = {}
         self.latencies = deque(maxlen=120)
@@ -127,8 +149,19 @@ class Session:
         return {'ready': bool(ready), 'required_samples': needed, 'source': self.latest_source,
                 'faces': self.latest_faces}
 
-    def frame(self, body, source='camera'):
+    def frame(self, body, source='camera', request_id='', browser_capture_utc=''):
         image = decode_jpeg(body)
+        try:
+            return self._process_frame(body, image, source, request_id, browser_capture_utc)
+        except Exception as error:
+            self.operations.emit('pipeline_failure', 'ERROR', error=error, request_id=request_id)
+            with self.lock:
+                self.store.experiments.record(body, image, {'source': source, 'faces': [], 'request_id': request_id,
+                    'browser_capture_utc': browser_capture_utc, 'error_type': type(error).__name__,
+                    'gallery_version': self.store.gallery_version, 'policy': self.policy.__dict__})
+            raise
+
+    def _process_frame(self, body, image, source, request_id, browser_capture_utc):
         with self.lock:
             now = time.monotonic()
             self.expire(now)
@@ -144,10 +177,21 @@ class Session:
             needed = 1 if source == 'image' else self.policy.min_samples
             for observation, track in self.latest:
                 decision = {'status': 'insufficient_evidence', 'participant': None, 'score': None, 'gap': None}
-                if observation['embedding'] is not None and track.good_count >= needed:
-                    decision = identify(track.template(), gallery, self.policy)
+                raw = None
+                if observation['embedding'] is not None:
+                    raw = identify(observation['embedding'], gallery, self.policy)
+                    track.decisions.append(raw.get('participant'))
+                    if track.good_count >= needed:
+                        decision = identify(track.template(), gallery, self.policy)
+                        if source == 'camera' and decision['status'] == 'candidate':
+                            identity = decision['participant']
+                            if raw.get('participant') != identity or list(track.decisions).count(identity) < 2:
+                                decision.update(status='insufficient_evidence', participant=None, reason='inconsistent_recent_evidence')
+                else:
+                    track.decisions.append(None)
+                    decision['reason'] = '|'.join(observation['quality'].get('reasons', []))
                 faces.append({'track': track.id, 'box': observation['box'], 'quality': observation['quality'],
-                              'samples': len(track.vectors), **decision})
+                              'samples': len(track.vectors), 'current_frame_decision': raw, **decision})
                 if decision['status'] != 'candidate' or track.reviewed_or_queued or len(self.pending) >= 32:
                     continue
                 reference = face_reference(image, observation['box'])
@@ -158,7 +202,7 @@ class Session:
                          'score': decision['score'], 'gap': decision['gap'], 'track': track.id,
                          'samples': len(track.vectors), 'evidence': reference, 'source': source,
                          'model': self.engine.model_id, 'policy': self.policy.version,
-                         'reference': self.store.records[decision['participant']].get('reference'),
+                         'reference': self.store.views(self.store.records[decision['participant']])[decision.get('view_index',0)].get('reference'),
                          'threshold': self.policy.threshold, 'margin_threshold': self.policy.margin,
                          'gallery_version': self.store.gallery_version, 'session': self.session_id}
                 self.store.audit({'type': 'nomination', 'event': event_id, 'session': self.session_id,
@@ -173,7 +217,18 @@ class Session:
                         self.report_warning = str(error)
                 track.reviewed_or_queued = True
                 self.note('candidate', 'Candidate ready for human review', decision['participant'])
+            pipeline_ms = (time.perf_counter()-start)*1000
+            was_recording = self.store.experiments.active
+            recorded = self.store.experiments.record(body, image, {'source': source, 'faces': faces,
+                'request_id': request_id, 'browser_capture_utc': browser_capture_utc,
+                'width': image.shape[1], 'height': image.shape[0], 'pipeline_ms_excluding_evidence_write': round(pipeline_ms,2),
+                'gallery_version': self.store.gallery_version, 'policy': self.policy.__dict__})
+            if was_recording and not self.store.experiments.active:
+                self.operations.emit('evidence_recording_stopped','ERROR',session_id=was_recording,
+                                     request_id=request_id,reason=self.store.experiments.warning)
             elapsed = (time.perf_counter() - start) * 1000
+            self.operations.emit('frame_processed', request_id=request_id, face_count=len(faces),
+                                 outcomes=sorted({face['status'] for face in faces}) or ['no_face'], duration_ms=round(elapsed,2))
             self.latencies.append(elapsed)
             self.processed += 1
             self.latest_faces = faces
@@ -181,7 +236,7 @@ class Session:
             return {'faces': faces, 'source': source, 'width': image.shape[1], 'height': image.shape[0],
                     'processing_ms': round(elapsed, 1), 'summary': summary,
                     'processing_p95_ms': summary['processing_p95_ms'], 'readiness': self.readiness(),
-                    'pending': self.public_pending(), 'gallery_size': len(gallery)}
+                    'pending': self.public_pending(), 'gallery_size': len(gallery), 'recorded_evidence': recorded}
 
     def public_pending(self):
         return [{'id': key, 'reference': self.store.records.get(value['participant'], {}).get('reference'),
@@ -201,7 +256,7 @@ class Session:
             records[record_id]['expires_in_seconds'] = max(0, int(120 - (time.monotonic() - event['created'])))
         return list(records.values())
 
-    def enroll(self, participant, consent):
+    def enroll(self, participant, consent, mode="new", view_label="frontal"):
         with self.lock:
             lifetime = 120 if self.latest_source == 'image' else 3
             if len(self.latest) != 1 or time.monotonic() - self.latest_at > lifetime:
@@ -209,14 +264,19 @@ class Session:
             if not self.readiness()['ready']:
                 raise ValueError('More usable evidence is needed. Improve lighting and face size.')
             _, track = self.latest[0]
-            self.store.enroll(participant, track.template(), consent, reference=self.latest_reference,
-                              source=self.latest_source)
+            if self.store.experiments.active:
+                raise ValueError('Stop recording before changing enrollment; keep a frozen gallery within a test')
+            if mode == 'add_view':
+                self.store.add_view(participant, track.template(), consent, self.latest_reference, self.latest_source, view_label)
+            else:
+                self.store.enroll(participant, track.template(), consent, reference=self.latest_reference, source=self.latest_source)
             self.note('enrollment', 'Participant enrolled with consent', participant)
             self.clear()
 
 
-def create_app(engine, store, token, policy=None):
-    session = Session(engine, store, policy or Policy())
+def create_app(engine, store, token, policy=None, operations=None):
+    operations = operations or OperationalLog(store.root, __version__)
+    session = Session(engine, store, policy or Policy(), operations)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -237,7 +297,9 @@ def create_app(engine, store, token, policy=None):
             except asyncio.CancelledError:
                 pass
             with session.lock:
+                store.experiments.stop("application_shutdown")
                 session.clear()
+            operations.close()
 
     app = FastAPI(title='FaceID Research', docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=['127.0.0.1', 'localhost'])
@@ -245,20 +307,25 @@ def create_app(engine, store, token, policy=None):
 
     @app.middleware('http')
     async def local_access(request: Request, call_next):
-        if request.url.path.startswith('/api/'):
-            supplied = request.headers.get('x-research-token', '')
-            if not secrets.compare_digest(supplied, token):
-                return JSONResponse({'detail': 'Reconnect using the private link or access key from your terminal.'}, status_code=401)
-            origin = request.headers.get('origin')
-            if origin and origin != str(request.base_url).rstrip('/'):
-                return JSONResponse({'detail': 'Cross-origin access refused'}, status_code=403)
-        response = await call_next(request)
-        response.headers.update({
-            'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer',
-            'Permissions-Policy': 'camera=(self), microphone=()',
-            'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; "
-                                       "media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
-        })
+        request_id = uuid.uuid4().hex
+        request.state.request_id = request_id
+        start = time.perf_counter()
+        try:
+            if request.url.path.startswith('/api/') and not secrets.compare_digest(request.headers.get('x-research-token',''), token):
+                response = JSONResponse({'detail': 'Reconnect using the private link from your terminal.'},status_code=401)
+            elif request.url.path.startswith('/api/') and request.headers.get('origin') and request.headers['origin'] != str(request.base_url).rstrip('/'):
+                response = JSONResponse({'detail': 'Cross-origin access refused'},status_code=403)
+            else:
+                response = await call_next(request)
+        except Exception as error:
+            operations.emit('request_failure','ERROR',error=error,request_id=request_id)
+            response = JSONResponse({'detail':'Local processing failed. Consult Diagnostics using this request ID.', 'request_id': request_id}, status_code=500)
+        operations.emit('http_request',request_id=request_id,method=request.method,
+            route=getattr(request.scope.get('route'),'path','unmatched'),status_code=response.status_code,
+            duration_ms=round((time.perf_counter()-start)*1000,2))
+        response.headers.update({'X-Request-ID':request_id,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
+            'Referrer-Policy':'no-referrer','Permissions-Policy':'camera=(self), microphone=()',
+            'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"})
         return response
 
     @app.get('/')
@@ -282,6 +349,7 @@ def create_app(engine, store, token, policy=None):
                     'participant_details': store.participants(), 'pending': session.public_pending(),
                     'summary': session.summary(), 'activity': list(session.events), 'readiness': session.readiness(),
                     'reports': {**store.reports.state(), 'warning': session.report_warning},
+                    'diagnostics': operations.health(), 'experiment': store.experiments.state(),
                     'system': {'python': platform.python_version(), 'opencv': cv2.__version__, 'os': platform.system()}}
 
     async def analyze_request(request, source):
@@ -294,7 +362,7 @@ def create_app(engine, store, token, policy=None):
                 raise HTTPException(413, 'Image is too large. Select a smaller image.')
             chunks.append(chunk)
         try:
-            return await run_in_threadpool(session.frame, b''.join(chunks), source)
+            return await run_in_threadpool(session.frame, b''.join(chunks), source, request.state.request_id, request.headers.get('x-capture-utc','')[:40])
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
         except cv2.error as error:
@@ -311,7 +379,7 @@ def create_app(engine, store, token, policy=None):
     @app.post('/api/enroll')
     def enroll(body: Enrollment):
         try:
-            session.enroll(body.participant, body.consent)
+            session.enroll(body.participant, body.consent, body.mode, body.view_label)
         except ValueError as error:
             raise HTTPException(409, str(error)) from error
         return {'enrolled': body.participant}
@@ -476,4 +544,7 @@ def create_app(engine, store, token, policy=None):
             store.audit({'type': 'delete_report_evidence', 'evidence_id': record_id})
             return {'deleted': record_id}
 
+    from .diagnostics_api import install_routes
+    install_routes(app, session, store, operations)
     return app
+

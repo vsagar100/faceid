@@ -6,11 +6,84 @@ const face = path.resolve('.e2e-fixtures/face.jpg');
 const blank = path.resolve('.e2e-fixtures/blank.jpg');
 
 test.beforeEach(async ({ page, request }) => {
+  await request.post('/api/experiments/stop', { headers });
+  const diagnostics = await (await request.get('/api/diagnostics', { headers })).json();
+  for (const item of diagnostics.sessions) await request.delete(`/api/experiments/${item.id}`, { headers });
   const status = await (await request.get('/api/status', { headers })).json();
   for (const participant of status.participants) await request.delete(`/api/participants/${participant}`, { headers });
   await request.post('/api/reset', { headers });
   await page.goto('/#token=playwright-test-token');
   await expect(page.locator('#connection-label')).toHaveText('Local engine connected');
+});
+
+test('multiview enrollment and recorded tests retain no-face and candidate captures', async ({ page }) => {
+  const errors = []; page.on('pageerror', error => errors.push(error.message));
+  await page.locator('#image-input').setInputFiles(face);
+  await page.locator('#enroll-open').click();
+  await page.locator('#consent').check();
+  await page.locator('#enroll-submit').click();
+  await expect(page.locator('#enroll-dialog')).not.toBeVisible();
+  await page.locator('#image-input').setInputFiles(face);
+  await page.locator('#enroll-add-view').click();
+  await expect(page.locator('#enroll-mode')).toHaveValue('add_view');
+  await page.locator('#enroll-view-label').selectOption('left');
+  await page.locator('#consent').check();
+  await page.locator('#enroll-submit').click();
+  await expect(page.locator('#enroll-dialog')).not.toBeVisible();
+  await page.locator('#test-start-open').click();
+  await page.getByLabel('Test label', { exact: true }).fill('Engineering capture evidence');
+  await page.locator('#test-participants').fill('P001');
+  await page.locator('#test-camera-label').fill('Browser fixture');
+  await expect(page.locator('#test-start-confirm')).toBeDisabled();
+  await page.locator('#test-consent').check();
+  await page.locator('#test-start-confirm').click();
+  await expect(page.locator('#test-start-dialog')).not.toBeVisible();
+  await expect(page.locator('#test-status')).toContainText('Recording');
+  await page.locator('#image-input').setInputFiles(blank);
+  await expect(page.locator('#assistant-title')).toHaveText('No face detected yet');
+  await page.locator('#image-input').setInputFiles(face);
+  await expect(page.locator('#reviews .review-card')).toHaveCount(1);
+  await page.locator('#test-stop').click();
+  await expect(page.locator('#test-status')).toContainText('not recording');
+  await page.getByRole('button', { name: /^Diagnostics & tests/ }).click();
+  await expect(page.locator('#logs-health')).toHaveText('Application logging is healthy');
+  await page.getByRole('button', { name: 'View captures', exact: true }).click();
+  await expect(page.locator('#test-frames .test-frame-card')).toHaveCount(2);
+  await expect(page.locator('#test-frames')).toContainText('no_face');
+  await expect(page.locator('#test-frames')).toContainText('candidate');
+  await page.getByRole('button', { name: 'View original & annotated', exact: true }).first().click();
+  await expect(page.locator('#test-frame-dialog img')).toHaveCount(2);
+  await expect(page.locator('#test-frame-dialog img').first()).toBeVisible();
+  await page.getByRole('button', { name: 'Close recorded frame', exact: true }).click();
+  await page.locator('#test-verify').click();
+  await expect(page.locator('#test-verification')).toContainText('Verified 2 observations');
+  const downloaded = page.waitForEvent('download');
+  await page.locator('#test-download').click();
+  const download = await downloaded;
+  expect(download.suggestedFilename()).toMatch(/\.zip$/);
+  const bytes = await fs.readFile(await download.path());
+  expect(bytes.subarray(0,2).toString()).toBe('PK');
+  expect(bytes.includes(Buffer.from('SHA256SUMS.txt'))).toBe(true);
+  await page.screenshot({ path: 'test-results/diagnostics-evidence.png', fullPage: true });
+  await page.reload();
+  await page.getByRole('button', { name: /^Diagnostics & tests/ }).click();
+  await expect(page.locator('#test-sessions')).toContainText('Engineering capture evidence');
+  await page.getByRole('button', { name: 'View captures', exact: true }).click();
+  await page.locator('#test-delete-open').click();
+  await page.locator('#test-delete-confirm').click();
+  await expect(page.locator('#test-sessions')).toContainText('No recorded tests yet');
+  expect(errors).toEqual([]);
+});
+
+test('diagnostics and test setup fit mobile screens', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: /^Diagnostics & tests/ }).click();
+  await expect(page.getByRole('heading', { name: 'Every observation, traceable.' })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path:'test-results/diagnostics-mobile.png',fullPage:true });
+  await page.locator('#diagnostics-start').click();
+  await expect(page.locator('#test-start-dialog')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
 test('desktop workspace, progressive assistance and accessible command navigation', async ({ page }) => {
@@ -53,7 +126,7 @@ test('real-model image enrollment, reference comparison, review, export and dele
   await page.getByRole('button', { name: 'Export session', exact: true }).click();
   const download = await downloadPromise;
   const data = JSON.parse(await fs.readFile(await download.path(), 'utf8'));
-  expect(data.version).toBe('0.3.0');
+  expect(data.version).toBe('0.4.0');
   expect(data.summary.confirmed).toBeGreaterThan(0);
   expect(data).not.toHaveProperty('participants');
   await page.getByRole('button', { name: /^Participants/ }).click();
@@ -178,3 +251,4 @@ test('reviews and reports controls remain within a mobile viewport', async ({ pa
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: 'test-results/reports-mobile.png', fullPage: true });
 });
+
