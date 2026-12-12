@@ -65,7 +65,9 @@ async function api(path, options = {}, binary = false) {
   try { value = await response.json(); } catch { throw new Error('The engine returned an unexpected response. Please restart it.'); }
   if (!response.ok) {
     const message = typeof value.detail === 'string' ? value.detail : 'Check the input and try again.';
-    const error = new Error(message); error.status = response.status; throw error;
+    const correlation = value.request_id || response.headers.get('X-Request-ID');
+    const error = new Error(response.status >= 500 && correlation ? `${message} Request ID: ${correlation}` : message);
+    error.status = response.status; throw error;
   }
   return value;
 }
@@ -788,6 +790,7 @@ function renderTestStatus() {
     `Recording · ${active.label} · ${active.frames} observations · ${active.snapshots} capture pairs` :
     'Application logs are automatic. Captured test evidence is not recording.');
   $('test-dot').classList.toggle('offline', !active);
+  document.querySelector('.test-recording-bar').classList.toggle('is-recording', !!active);
   $('nav-recording').hidden = !active && !warning && !logFailure;
   $('nav-recording').textContent = warning || logFailure ? '!' : 'REC';
   $('test-start-open').hidden = !!active;
@@ -813,6 +816,9 @@ async function downloadBinary(path, name) {
 async function loadDiagnostics() {
   const data = await api('/api/diagnostics');
   testState.sessions = data.sessions;
+  if (testState.id && !data.sessions.some(item => item.id === testState.id)) {
+    testState.id = null; $('test-evidence-panel').hidden = true;
+  }
   $('logs-health').textContent = data.logging.healthy ? 'Application logging is healthy' : 'Application logging failed — check disk space and permissions';
   $('operations-log').textContent = data.recent_logs.map(value => JSON.stringify(value)).join('\n');
   const signature = JSON.stringify(data.sessions);

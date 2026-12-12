@@ -3,7 +3,7 @@
   "python": "3.12.16",
   "environment": "Linux CPU execution workspace, not the target laptop",
   "automated_tests": {
-    "passed": 48,
+    "passed": 49,
     "failed": 0,
     "warnings": 2,
     "warnings_detail": [
@@ -20,7 +20,8 @@
     "YuNet detects one face in transient upstream sample",
     "SFace emits normalized 128-dimensional embedding",
     "Blank frame produces no detections",
-    "Real-model dashboard HTML/JS/CSS routes and authenticated status passed"
+    "Real-model dashboard HTML/JS/CSS routes and authenticated status passed",
+    "Real-model candidate and no-face recording, encrypted retention, two-pair integrity verification and evidence ZIP export passed"
   ],
   "not_verified": [
     "Target Windows/laptop installation and physical camera",
@@ -31,7 +32,9 @@
   "browser_suite": {
     "scenarios": 11,
     "runtime": "isolated Chromium plus real YuNet/SFace server",
-    "result": "Check Verify application workflow for the matching commit; not inferred from API checks"
+    "result": "11/11 passed for last_verified_commit; consult matching workflow for subsequent commits",
+    "last_verified_commit": "4190136fd19b859aa7d41f42f491f9709db45428",
+    "last_verified_run": "https://github.com/vsagar100/faceid/actions/runs/48942485022"
   },
   "report_checks": [
     "Encrypted history and setting persistence",

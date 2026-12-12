@@ -1,4 +1,4 @@
-# Implementation checkpoint — 5 December 2026
+# Implementation checkpoint — 12 December 2026
 
 ## v0.3 reviews and report evidence
 
@@ -6,13 +6,13 @@ The original queue is preserved. A left-panel Reviews & reports page mirrors its
 
 Persistence uses the existing key with encrypted SQLite payloads (500 records maximum); capture defaults off. Live review TTL remains unchanged. Participant deletion purges associated saved evidence, while exported files/backups need separate retention management. Exports contain up to 100 selected/filtered records and are not encrypted. See the README for detailed lifecycle semantics.
 
-The local Python suite has 32 passing tests. Two added browser scenarios cover synchronized review, saved notes/history, XLSX download and mobile report controls; current CI results provide the rendered-browser evidence for a commit.
+The v0.3 Python suite had 32 passing tests. Two added browser scenarios cover synchronized review, saved notes/history, XLSX download and mobile report controls; current CI results provide the rendered-browser evidence for a commit.
 
 ## v0.2 workspace update
 
 The complete frontend now includes guided capture, camera selection, separate image testing, contextual enrollment, encrypted enrollment reference crops, side-by-side human review, a searchable participant gallery, session activity/export, settings/help dialogs and a keyboard command palette. `python run.py` prepares and opens the complete application. Image and camera evidence remain separate: one snapshot versus at least three usable live observations. Camera Stop retains pending reviews until expiry; Clear removes transient evidence.
 
-The Python/API suite has 22 passing tests. A seven-scenario Playwright suite and GitHub Actions workflow check real-model browser flows, synthetic camera access, denied-permission recovery and responsive layout. Browser verification for each commit is recorded by the workflow; do not infer success from merely providing the test suite.
+The v0.2 Python/API suite had 22 passing tests. A seven-scenario Playwright suite and GitHub Actions workflow check real-model browser flows, synthetic camera access, denied-permission recovery and responsive layout. Browser verification for each commit is recorded by the workflow; do not infer success from merely providing the test suite.
 
 
 ## Authoritative project sources
@@ -67,3 +67,5 @@ Laptop OS/CPU/RAM, camera feasibility, approved consent/recruitment arrangements
 ## v0.4 evidence foundation
 
 Automatic rotating operational logs and explicit encrypted recorded tests now retain all processed-outcome metadata and sampled original/annotated JPEGs, with source/model/policy/gallery provenance, local chain/hash verification and portal export. This supplies a traceable capture foundation; causal replay, independent passage annotations and research claims remain open. See [CPU reliability and evidence guide](CPU_RELIABILITY_EVIDENCE.md).
+
+Current validation: 49 Python tests and 11 real-model Chromium scenarios. Check the Verify application workflow for the matching commit. Laptop-specific Windows and physical-camera acceptance, GPU profiling and research accuracy remain unverified.

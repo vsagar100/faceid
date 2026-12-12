@@ -269,7 +269,8 @@ class Session:
             if mode == 'add_view':
                 self.store.add_view(participant, track.template(), consent, self.latest_reference, self.latest_source, view_label)
             else:
-                self.store.enroll(participant, track.template(), consent, reference=self.latest_reference, source=self.latest_source)
+                self.store.enroll(participant, track.template(), consent, reference=self.latest_reference,
+                                  source=self.latest_source, view_label=view_label)
             self.note('enrollment', 'Participant enrolled with consent', participant)
             self.clear()
 

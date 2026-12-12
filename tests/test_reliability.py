@@ -32,7 +32,8 @@ def test_multiview_uses_distinct_identity_runner_up_and_preserves_threshold():
 
 def test_multiview_store_migrates_legacy_cache_and_is_bounded(tmp_path):
     store = Store(tmp_path,'test')
-    store.enroll('P001',vector(),True)
+    store.enroll('P001',vector(),True,view_label='left')
+    assert store.views(store.records['P001'])[0]['label'] == 'left'
     assert store.gallery()['P001'].shape == (128,)
     previous = store.gallery_version
     with pytest.raises(ValueError): store.add_view('P001',vector(1),False,None,'image','left')
@@ -214,3 +215,15 @@ def test_operational_logging_rotates_excludes_private_fields_and_reports_failure
     monkeypatch.setattr(logs.handler,'emit',fail)
     assert not logs.emit('failed') and not logs.health()['healthy']
     logs.close()
+
+
+def test_startup_failure_is_logged_without_sensitive_exception_message(tmp_path,monkeypatch):
+    import sys
+    from face_research import cli, vision
+    def failure(*args): raise ValueError('private startup detail')
+    monkeypatch.setattr(vision,'OpenCVEngine',failure)
+    monkeypatch.setattr(sys,'argv',['face-research','serve','--data',str(tmp_path)])
+    with pytest.raises(ValueError): cli.main()
+    text = (tmp_path/'logs'/'application.jsonl').read_text()
+    assert 'startup_failure' in text and 'ValueError' in text
+    assert 'private startup detail' not in text

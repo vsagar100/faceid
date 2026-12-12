@@ -50,13 +50,19 @@ def main():
         parser.error("Choose a port between 1024 and 65535")
     from .app import create_app
     token = secrets.token_urlsafe(32)
+    try:
+        app = create_app(engine, store, token, operations=operations)
+    except Exception as error:
+        operations.emit('startup_failure','ERROR',error=error)
+        operations.close()
+        raise
     url = f"http://127.0.0.1:{args.port}/#token={token}"
     print(f"\nOpen this private local URL:\n{url}\n", flush=True)
     if args.open:
         timer = threading.Timer(1.5, webbrowser.open, args=(url,))
         timer.daemon = True
         timer.start()
-    uvicorn.run(create_app(engine, store, token, operations=operations), host="127.0.0.1", port=args.port, access_log=False)
+    uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False)
 
 
 if __name__ == "__main__":
