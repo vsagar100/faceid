@@ -1,4 +1,4 @@
-"""CPU reference adapter; a different adapter can preserve this observation contract."""
+"""OpenCV reference pipeline with an optional Apple SFace inference backend."""
 from pathlib import Path
 import cv2
 import numpy as np
@@ -7,7 +7,10 @@ from .core import unit
 
 
 class OpenCVEngine:
-    def __init__(self, root):
+    def __init__(self, root, backend='cpu'):
+        if backend not in ('cpu', 'coreml'):
+            raise ValueError('Unsupported inference backend')
+        self.runtime = 'OpenCV CPU'
         root = Path(root)
         for name, spec in ASSETS.items():
             verify(root / name, spec)
@@ -16,6 +19,12 @@ class OpenCVEngine:
         self.detector = cv2.FaceDetectorYN.create(str(root / detector_name), "", (320, 320), 0.85, 0.3, 5000)
         self.recognizer = cv2.FaceRecognizerSF.create(str(root / recognizer_name), "",
                             cv2.dnn.DNN_BACKEND_OPENCV, cv2.dnn.DNN_TARGET_CPU)
+        self.features = self.recognizer
+        if backend == 'coreml':
+            from .apple import CoreMLFeatures
+            self.features = CoreMLFeatures(root / recognizer_name, self.recognizer)
+            self.runtime = 'YuNet CPU / SFace Core ML (CPU/GPU eligible)'
+            self.model_id += ':coreml-v1:' + self.features.version
 
     def analyze(self, image):
         height, width = image.shape[:2]
@@ -55,7 +64,7 @@ class OpenCVEngine:
             if not 35 <= brightness <= 225:
                 reasons.append('lighting')
             utility = float(np.clip(min(1,blur/150) * max(.2,1-abs(brightness-128)/128), .1, 1))
-            vector = None if reasons else unit(self.recognizer.feature(aligned))
+            vector = None if reasons else unit(self.features.feature(aligned))
             observations.append({'box': [x,y,w,h], 'embedding': vector,
                 'quality': {'blur_variance': round(blur,2), 'brightness': round(brightness,2),
                             'utility': round(utility,3), 'face_pixels': [round(w,1),round(h,1)],
