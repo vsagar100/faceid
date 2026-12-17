@@ -345,7 +345,7 @@ def create_app(engine, store, token, policy=None, operations=None):
     def status():
         with session.lock:
             session.expire(time.monotonic())
-            return {'version': __version__, 'runtime': 'OpenCV CPU', 'model': engine.model_id,
+            return {'version': __version__, 'runtime': getattr(engine, 'runtime', 'OpenCV CPU'), 'model': engine.model_id,
                     'policy': session.policy.__dict__, 'participants': sorted(store.records),
                     'participant_details': store.participants(), 'pending': session.public_pending(),
                     'summary': session.summary(), 'activity': list(session.events), 'readiness': session.readiness(),
@@ -433,7 +433,7 @@ def create_app(engine, store, token, policy=None, operations=None):
     def export():
         with session.lock:
             session.expire(time.monotonic())
-            payload = {'exported_at': utcnow(), 'version': __version__, 'runtime': 'OpenCV CPU',
+            payload = {'exported_at': utcnow(), 'version': __version__, 'runtime': getattr(engine, 'runtime', 'OpenCV CPU'),
                        'model': engine.model_id, 'gallery_version': store.gallery_version,
                        'policy': session.policy.__dict__, 'summary': session.summary(),
                        'activity': list(session.events),
