@@ -41,8 +41,8 @@ def provenance(engine, policy, version):
              for path in sorted(root.rglob('*')) if path.is_file() and path.suffix in {'.py', '.html', '.css', '.js'}}
     import platform
     return {'version': version, 'source_files': files, 'source_sha256': hashlib.sha256(encoded(files)).hexdigest(),
-            'model': engine.model_id, 'runtime': 'OpenCV CPU', 'python': platform.python_version(),
-            'opencv': cv2.__version__, 'os': platform.system(), 'cpu_count': os.cpu_count(),
+            'model': engine.model_id, 'runtime': getattr(engine, 'runtime', 'OpenCV CPU'), 'python': platform.python_version(),
+            'opencv': cv2.__version__, 'os': platform.system(), 'architecture': platform.machine(), 'cpu_count': os.cpu_count(),
             'policy': policy.__dict__, 'aggregation': 'quality_recency_weighted_last8',
             'quality': {'aligned_blur_min': 40, 'brightness_range': [35, 225], 'min_face_pixels': 70},
             'model_assets': ASSETS,
