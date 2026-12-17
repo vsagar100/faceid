@@ -25,6 +25,44 @@ If the browser does not open, use the complete private URL printed in the termin
 python run.py --port 8767 --no-browser
 ```
 
+## Apple Silicon (M-series Mac)
+
+Clone the Apple Silicon branch separately. Use native ARM64 Python 3.12, not
+Rosetta; `python3 -c "import platform; print(platform.machine())"` should print
+`arm64`.
+
+```bash
+git clone --branch feature/apple-silicon --single-branch https://github.com/vsagar100/faceid.git faceid-mac
+cd faceid-mac
+python3 run.py --backend cpu
+```
+
+The CPU reference remains the default. To explicitly request Apple acceleration:
+
+```bash
+python3 run.py --backend coreml
+.venv/bin/python -m face_research.cli doctor --backend coreml
+```
+
+The experimental Core ML path uses ONNX Runtime for SFace feature extraction;
+YuNet detection, face alignment and all existing quality/decision logic remain
+on the CPU. Core ML is configured for CPU/GPU eligibility (not Neural Engine)
+and may execute some operations on the CPU. Startup compares a deterministic
+non-biometric probe against the CPU reference and verifies that at least one
+SFace operation was delegated to Core ML. If verification fails, startup stops;
+explicitly use `--backend cpu` instead. Provider availability in doctor alone
+does not prove acceleration. The runtime shown in the status and recorded-test
+provenance identifies the selected backend, not per-operation GPU utilization.
+
+Core ML uses a separate `data/apple-coreml` gallery and a runtime-specific model
+identifier. Re-enroll consented participants for comparison; do not merge
+templates or reuse calibrated thresholds without equivalence testing.
+Use the same independent test observations and compare latency, FPS and
+recognition results separately. No NVIDIA-equivalent performance or accuracy
+gain is claimed. Physical Mac camera acceptance and GPU profiling are required.
+If the browser camera is denied, allow the chosen browser in System Settings >
+Privacy & Security > Camera, then reload the private local URL.
+
 ## What the interface includes
 
 | Area | Behavior |
@@ -79,7 +117,7 @@ The Excel file is **not encrypted** and contains face images. Keep it within the
 
 ## What runs behind the interface
 
-- YuNet detection with five-landmark SFace alignment and 128-dimensional embeddings, on **OpenCV CPU**.
+- YuNet detection with five-landmark SFace alignment and 128-dimensional embeddings, on **OpenCV CPU** by default; the Apple branch offers experimental Core ML SFace inference.
 - Geometry-based temporary tracking, an appearance consistency guard and quality/recency pooling of the last eight observations in a bounded 12-observation buffer.
 - Exact cosine gallery search with candidate, unknown, ambiguous, insufficient-evidence and empty-gallery states.
 - Versioned, encrypted participant templates, authorized reference thumbnails and encrypted audit events.
